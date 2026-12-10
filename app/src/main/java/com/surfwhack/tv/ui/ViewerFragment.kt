@@ -69,6 +69,9 @@ class ViewerFragment : Fragment(), KeyHandler, Feed.Listener {
     private lateinit var actNiches: TextView
     private lateinit var actGrid: TextView
     private lateinit var actMute: TextView
+    private lateinit var actAuto: TextView
+    /** Auto-scroll reached the end of what is loaded; advance as soon as more arrives. */
+    private var pendingAutoNext = false
     private lateinit var progress: ProgressBar
     private lateinit var counter: TextView
     private lateinit var badges: TextView
@@ -85,7 +88,7 @@ class ViewerFragment : Fragment(), KeyHandler, Feed.Listener {
     private val playerListener = object : Player.Listener {
         override fun onPlaybackStateChanged(state: Int) {
             spinner.visibility = if (state == Player.STATE_BUFFERING) View.VISIBLE else View.GONE
-            if (state == Player.STATE_ENDED && app.prefs.autoAdvance) move(+1)
+            if (state == Player.STATE_ENDED && app.prefs.autoAdvance) autoNext()
         }
 
         override fun onRenderedFirstFrame() {
@@ -119,6 +122,7 @@ class ViewerFragment : Fragment(), KeyHandler, Feed.Listener {
         actSub = view.findViewById(R.id.actSub)
         actGrid = view.findViewById(R.id.actGrid)
         actMute = view.findViewById(R.id.actMute)
+        actAuto = view.findViewById(R.id.actAuto)
         progress = view.findViewById(R.id.progress)
         counter = view.findViewById(R.id.counter)
         badges = view.findViewById(R.id.badges)
@@ -130,6 +134,12 @@ class ViewerFragment : Fragment(), KeyHandler, Feed.Listener {
         actNiches.setOnClickListener { showNiches() }
         actGrid.setOnClickListener { hideActions(); main.toggleViewMode() }
         actMute.setOnClickListener { toggleMute() }
+        actAuto.setOnClickListener {
+            app.prefs.autoAdvance = !app.prefs.autoAdvance
+            main.toast(if (app.prefs.autoAdvance) "⏭ Auto-scroll on: next item when this one ends" else "Auto-scroll off: clips loop")
+            current()?.let { updateTexts(it) }
+            applyAutoScroll()
+        }
         view.findViewById<View>(R.id.actMenu).setOnClickListener { hideActions(); main.openMenu() }
 
         feed = app.feeds.get(source)
@@ -176,6 +186,10 @@ class ViewerFragment : Fragment(), KeyHandler, Feed.Listener {
 
     override fun onFeedChanged(feed: Feed) {
         if (view == null) return
+        if (pendingAutoNext && feed.position + 1 < feed.items.size) {
+            pendingAutoNext = false
+            if (app.prefs.autoAdvance) { move(+1); return }
+        }
         if (feed.items.isEmpty()) {
             shownKey = null
         }
@@ -237,7 +251,27 @@ class ViewerFragment : Fragment(), KeyHandler, Feed.Listener {
 
     private val loadRunnable = Runnable { current()?.let { loadMedia(it) } }
 
-    private val autoAdvanceRunnable = Runnable { if (app.prefs.autoAdvance && actions.visibility != View.VISIBLE) move(+1) }
+    private val autoAdvanceRunnable = Runnable { if (app.prefs.autoAdvance && actions.visibility != View.VISIBLE) autoNext() }
+
+    /** Auto-scroll step: next item, or wait for the next page at the end of what is loaded. */
+    private fun autoNext() {
+        if (feed.position + 1 < feed.items.size) move(+1)
+        else if (!feed.endReached) { pendingAutoNext = true; feed.loadMore() }
+    }
+
+    /** Apply the auto-scroll setting to whatever is showing right now. */
+    private fun applyAutoScroll() {
+        if (view == null) return
+        val auto = app.prefs.autoAdvance
+        player?.let { p ->
+            p.repeatMode = if (auto) Player.REPEAT_MODE_OFF else Player.REPEAT_MODE_ONE
+            if (auto && p.playbackState == Player.STATE_ENDED) autoNext()
+        }
+        handler.removeCallbacks(autoAdvanceRunnable)
+        if (auto && current()?.kind == MediaKind.IMAGE && actions.visibility != View.VISIBLE) {
+            handler.postDelayed(autoAdvanceRunnable, IMAGE_SECONDS * 1000L)
+        }
+    }
 
     private fun creatorOf(item: MediaItem) = Followable(Followable.Type.CREATOR, item.creator, item.creator)
 
@@ -271,6 +305,7 @@ class ViewerFragment : Fragment(), KeyHandler, Feed.Listener {
         actGrid.text = "▦ Grid view"
         actMute.text = if (app.prefs.muted) "🔊 Unmute" else "🔇 Mute"
         actMute.visibility = if (item.kind == MediaKind.VIDEO && item.hasAudio) View.VISIBLE else View.GONE
+        actAuto.text = if (app.prefs.autoAdvance) "⏭ Auto-scroll: On" else "⏭ Auto-scroll: Off"
         flashInfo()
     }
 
@@ -412,6 +447,7 @@ class ViewerFragment : Fragment(), KeyHandler, Feed.Listener {
         actions.visibility = View.GONE
         view?.requestFocus()
         flashInfo()
+        applyAutoScroll() // restart the image timer that the action bar paused
     }
 
     // --- actions -----------------------------------------------------------------------------
@@ -487,6 +523,7 @@ class ViewerFragment : Fragment(), KeyHandler, Feed.Listener {
     override fun restoreFocus() {
         if (view == null) return
         applyScaling() // "Fill screen" may have changed in the menu
+        applyAutoScroll()
         if (actions.visibility == View.VISIBLE) actFav.requestFocus() else view?.requestFocus()
     }
 

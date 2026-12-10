@@ -12,7 +12,7 @@ through **Redgifs** clips and images with the remote. No account needed.
 | ▼ / ▲ | next / previous |
 | ▶ | more from this clip's creator |
 | ◀ | back to where you were (on the Explore page: opens the menu) |
-| OK | actions: ♡ favourite, ☆ follow creator, more from @creator, # niches…, grid view, mute, menu |
+| OK | actions: ♡ favourite, ☆ follow creator, more from @creator, # niches…, grid view, mute, auto-scroll, menu |
 | hold OK | quick favourite |
 | ⏯ / ⏪ / ⏩ | pause, seek ±10 s |
 | ☰ | menu |
@@ -35,7 +35,9 @@ OK opens one. Press ▶ to reach the ☆ button and OK to follow it (⏯ or ☰ 
 - **Sort**: trending / top week / top month / top all time / newest
 - **Fill screen**: zoom to fill the TV (crops portrait clips) instead of black bars
 - **Quality**: HD or SD
-- Auto-advance (slideshow), start muted
+- **Auto-scroll**: when a clip ends, move to the next one (images move on after 7 s).
+  Off = clips loop. Also on the OK action bar.
+- Start muted
 - **Passcode**: set a 4–8 digit code. When one is set, the app asks for it every time it's
   opened or brought back from the background. Use the on-screen keypad (or number keys if
   your remote has them). Change or remove it here after entering the current code. With no

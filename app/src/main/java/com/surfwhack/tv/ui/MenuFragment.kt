@@ -57,7 +57,7 @@ class MenuFragment : Fragment(), KeyHandler {
         }
         add({ "⛶  Fill screen: ${onOff(prefs.fillScreen)}" }) { prefs.fillScreen = !prefs.fillScreen }
         add({ "📺  Quality: ${if (prefs.preferHd) "HD" else "SD (faster)"}" }) { prefs.preferHd = !prefs.preferHd }
-        add({ "⏭  Auto-advance: ${onOff(prefs.autoAdvance)}" }) { prefs.autoAdvance = !prefs.autoAdvance }
+        add({ "⏭  Auto-scroll: ${onOff(prefs.autoAdvance)}" }) { prefs.autoAdvance = !prefs.autoAdvance }
         add({ "🔇  Start muted: ${onOff(prefs.muted)}" }) { prefs.muted = !prefs.muted }
 
         addSection("Other")
@@ -131,7 +131,7 @@ class MenuFragment : Fragment(), KeyHandler {
                   ▼ / ▲   next / previous
                   ▶       more from this creator
                   ◀       back (or this menu on the explore page)
-                  OK      actions: favourite, follow, niches, grid…
+                  OK      actions: favourite, follow, niches, grid, auto-scroll…
                   Hold OK quick favourite
                   ⏯ ⏪ ⏩   pause / seek ±10s
                   ☰       this menu
