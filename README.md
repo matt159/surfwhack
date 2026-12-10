@@ -12,9 +12,10 @@ through **Redgifs** clips and images with the remote. No account needed.
 | ▼ / ▲ | next / previous |
 | ▶ | more from this clip's creator |
 | ◀ | back to where you were (on the Explore page: opens the menu) |
-| OK | actions: ♡ favourite, ☆ follow creator, more from @creator, # niches…, grid view, mute, auto-scroll, menu |
+| OK | actions: ♡ favourite, ☆ follow creator, more from @creator, # niches…, 🚫 not interested…, grid view, mute, auto-scroll, menu |
 | hold OK | quick favourite |
 | ⏯ / ⏪ / ⏩ | pause, seek ±10 s |
+| hold ⏯ | **quick hide**: stops everything and blanks the screen (locks if a passcode is set) |
 | ☰ | menu |
 
 **Grid view**: OK opens an item full screen. Hold OK (or ☰) for actions. ◀ on the first
@@ -27,7 +28,11 @@ OK opens one. Press ▶ to reach the ☆ button and OK to follow it (⏯ or ☰ 
 
 **Menu** (◀ on the Explore page, or ☰)
 
-- Explore / Niches & creators / Favourites
+- Explore / Niches & creators / Favourites / **History** (recently watched)
+- **Hide clips I've seen** (on by default, Explore only)
+- **Shuffle** for Favourites and the Following-only Explore page
+- **Hidden**: everything you marked "not interested" (creators, niches, tags). Choose an
+  entry to show it again, or add a tag to hide.
 - **Following only**: the Explore page only shows your followed niches and creators,
   interleaved. When it's off, Explore shows Redgifs trending.
 - **Show**: videos & images / videos only / images only
@@ -43,6 +48,15 @@ OK opens one. Press ▶ to reach the ☆ button and OK to follow it (⏯ or ☰ 
   opened or brought back from the background. Use the on-screen keypad (or number keys if
   your remote has them). Change or remove it here after entering the current code. With no
   passcode set, the app opens straight away.
+
+- **Auto-lock when idle** (5–60 min without a button press; needs a passcode)
+- **Sleep timer** (15–120 min): stops playback and blanks or locks the screen
+- **Pick up where I left off**: reopens the feed and clip you were watching
+- **Backup & restore**: while this screen is open, the TV shows an address like
+  `http://192.168.1.20:8080/abc123/`. Open it on a phone or computer on the same Wi-Fi to
+  download a backup file, or upload one to restore. Restoring merges and never deletes.
+  (If your VPN app blocks local network access, allow LAN traffic in its settings.)
+- Clear watch history
 
 Favourites, follows and the passcode are stored on the device only. The passcode is kept
 as a salted hash, not the digits. After 5 wrong attempts the keypad locks for 30 seconds.
@@ -78,6 +92,8 @@ your VPN to a server in a different state.
 
 - One shared ExoPlayer, so only one hardware decoder is in use. Small buffers for a fast
   start.
+- While a clip plays, the first ~2.5 MB of the next two clips are downloaded into a 300 MB
+  on-disk video cache, so ▼ starts almost instantly and ▲ / rewatching doesn't re-download.
 - Plain MP4s from Redgifs' CDN. SD quality is available if your connection struggles.
 - Images are decoded at 1920×1080 at most, RGB-565 where possible. The next items are
   prefetched.
