@@ -153,14 +153,14 @@ class Feed(
                     // Interleave the pages so no single source dominates a stretch of the feed.
                     val lists = pages.map { it?.items.orEmpty() }
                     val longest = lists.maxOfOrNull { it.size } ?: 0
-                    val batch = ArrayList<MediaItem>()
+                    val fresh = ArrayList<MediaItem>()
                     for (i in 0 until longest) for (l in lists) {
                         val m = l.getOrNull(i) ?: continue
-                        if (accept(m) && seen.add(m.key)) batch.add(m)
+                        if (accept(m) && seen.add(m.key)) fresh.add(m)
                     }
-                    if (prefs.shuffle && source == FeedSource.Explore && prefs.followingOnly) batch.shuffle()
-                    items.addAll(batch)
-                    added += batch.size
+                    if (prefs.shuffle && source == FeedSource.Explore && prefs.followingOnly) fresh.shuffle()
+                    items.addAll(fresh)
+                    added += fresh.size
                     if (added > 0) notifyChanged()
                 }
                 if (all.none { it.nextPage != null }) endReached = true
