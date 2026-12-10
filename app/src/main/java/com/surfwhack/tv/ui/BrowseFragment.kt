@@ -21,6 +21,7 @@ import com.surfwhack.tv.R
 import com.surfwhack.tv.data.FeedSource
 import com.surfwhack.tv.data.Followable
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -127,7 +128,9 @@ class BrowseFragment : Fragment(), KeyHandler {
                     if (q != query) return@launch
                     add(p.items); nichePage = p.nextPage
                 } else {
-                    val creatorsJob = if (page == 1) async { runCatching { api.searchCreators(q, 1).items }.getOrDefault(emptyList()) } else null
+                    val creatorsJob: Deferred<List<Followable>>? = if (page == 1) {
+                        async { runCatching { api.searchCreators(q, 1).items }.getOrDefault(emptyList()) }
+                    } else null
                     val p = api.searchNiches(q, page)
                     val c = creatorsJob?.await()
                     if (q != query) return@launch
