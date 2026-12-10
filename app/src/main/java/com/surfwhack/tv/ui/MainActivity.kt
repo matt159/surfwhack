@@ -41,8 +41,15 @@ class MainActivity : FragmentActivity() {
     private lateinit var toastView: TextView
     private var lastBackAt = 0L
 
+    /** True while the passcode screen is guarding the app. */
+    private var locked = false
+    /** Ask for the passcode on the next onStart (app opened, or brought back from the background). */
+    private var lockOnStart = true
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Activity recreated while unlocked (e.g. config change): don't ask again.
+        if (savedInstanceState != null) lockOnStart = savedInstanceState.getBoolean(STATE_LOCKED, true)
         setContentView(R.layout.activity_main)
         toastView = findViewById(R.id.toast)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -51,15 +58,62 @@ class MainActivity : FragmentActivity() {
 
     override fun onStart() {
         // Create the player before fragments start so they can attach to it straight away.
+        if (lockOnStart && app.prefs.hasPasscode) locked = true
+        lockOnStart = false
+        // No player while locked, so nothing plays behind the passcode screen.
+        if (!locked) ensurePlayer()
+        super.onStart()
+        if (locked) showLock()
+    }
+
+    private fun ensurePlayer() {
         if (player == null) {
             player = buildPlayer()
             playerListeners.toList().forEach { it(player) }
         }
-        super.onStart()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(STATE_LOCKED, locked)
+    }
+
+    // ---- passcode ---------------------------------------------------------------------------
+
+    private fun showLock() {
+        findViewById<View>(R.id.content).visibility = View.INVISIBLE
+        findViewById<View>(R.id.overlay).visibility = View.INVISIBLE
+        val current = fm.findFragmentById(R.id.lock)
+        if (current is PasscodeFragment && current.mode == PasscodeFragment.Mode.UNLOCK) return
+        fm.beginTransaction().replace(R.id.lock, PasscodeFragment.create(PasscodeFragment.Mode.UNLOCK)).commitNow()
+    }
+
+    fun unlock() {
+        locked = false
+        fm.findFragmentById(R.id.lock)?.let { fm.beginTransaction().remove(it).commitNow() }
+        findViewById<View>(R.id.content).visibility = View.VISIBLE
+        findViewById<View>(R.id.overlay).visibility = View.VISIBLE
+        ensurePlayer()
+        val top = fm.findFragmentById(R.id.overlay) ?: fm.findFragmentById(R.id.content)
+        (top as? KeyHandler)?.restoreFocus()
+    }
+
+    /** Settings: set, change or remove the passcode. */
+    fun openPasscode(mode: PasscodeFragment.Mode) {
+        fm.beginTransaction().replace(R.id.lock, PasscodeFragment.create(mode)).commitNow()
+    }
+
+    fun closePasscode() {
+        fm.findFragmentById(R.id.lock)?.let { fm.beginTransaction().remove(it).commitNow() }
+        val top = fm.findFragmentById(R.id.overlay) ?: fm.findFragmentById(R.id.content)
+        (top as? KeyHandler)?.restoreFocus()
+        (fm.findFragmentById(R.id.overlay) as? MenuFragment)?.refresh()
     }
 
     override fun onStop() {
         super.onStop()
+        // Coming back to the app later counts as opening it again.
+        if (!isChangingConfigurations) lockOnStart = true
         player?.release()
         player = null
         playerListeners.toList().forEach { it(null) }
@@ -173,8 +227,9 @@ class MainActivity : FragmentActivity() {
     // ---- keys -------------------------------------------------------------------------------
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        val top = fm.findFragmentById(R.id.overlay) ?: fm.findFragmentById(R.id.content)
+        val top = fm.findFragmentById(R.id.lock) ?: fm.findFragmentById(R.id.overlay) ?: fm.findFragmentById(R.id.content)
         if (top is KeyHandler && top.isResumed && top.onKey(event)) return true
+        if (locked) return super.dispatchKeyEvent(event) // keypad focus navigation only
         if (event.keyCode == KeyEvent.KEYCODE_BACK && fm.backStackEntryCount == 0) {
             if (event.action == KeyEvent.ACTION_UP) {
                 val now = System.currentTimeMillis()
@@ -201,5 +256,6 @@ class MainActivity : FragmentActivity() {
 
     companion object {
         private const val MENU_TAG = "menu"
+        private const val STATE_LOCKED = "locked"
     }
 }

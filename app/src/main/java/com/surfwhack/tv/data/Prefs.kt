@@ -47,6 +47,41 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("muted", false)
         set(v) = sp.edit().putBoolean("muted", v).apply()
 
+    // ---- passcode -------------------------------------------------------------------------
+    // Only a salted SHA-256 of the passcode is stored, never the digits themselves.
+
+    val hasPasscode: Boolean
+        get() = !sp.getString("pcHash", null).isNullOrEmpty()
+
+    /** Digit count, so the keypad can check as soon as enough digits are entered. */
+    val passcodeLength: Int
+        get() = sp.getInt("pcLen", 0)
+
+    fun setPasscode(code: String) {
+        val salt = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }
+        val saltHex = salt.joinToString("") { "%02x".format(it) }
+        sp.edit()
+            .putString("pcSalt", saltHex)
+            .putString("pcHash", hash(saltHex, code))
+            .putInt("pcLen", code.length)
+            .apply()
+    }
+
+    fun checkPasscode(code: String): Boolean {
+        val salt = sp.getString("pcSalt", null) ?: return false
+        val stored = sp.getString("pcHash", null) ?: return false
+        return java.security.MessageDigest.isEqual(stored.toByteArray(), hash(salt, code).toByteArray())
+    }
+
+    fun clearPasscode() {
+        sp.edit().remove("pcSalt").remove("pcHash").remove("pcLen").apply()
+    }
+
+    private fun hash(saltHex: String, code: String): String =
+        java.security.MessageDigest.getInstance("SHA-256")
+            .digest((saltHex + ":" + code).toByteArray())
+            .joinToString("") { "%02x".format(it) }
+
     // ---- followed niches & creators ("starred") --------------------------------------------
 
     private var followCache: MutableList<Followable>? = null

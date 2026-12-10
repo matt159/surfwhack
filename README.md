@@ -36,8 +36,14 @@ OK opens one. Press ▶ to reach the ☆ button and OK to follow it (⏯ or ☰ 
 - **Fill screen**: zoom to fill the TV (crops portrait clips) instead of black bars
 - **Quality**: HD or SD
 - Auto-advance (slideshow), start muted
+- **Passcode**: set a 4–8 digit code. When one is set, the app asks for it every time it's
+  opened or brought back from the background. Use the on-screen keypad (or number keys if
+  your remote has them). Change or remove it here after entering the current code. With no
+  passcode set, the app opens straight away.
 
-Favourites and follows are stored on the device only.
+Favourites, follows and the passcode are stored on the device only. The passcode is kept
+as a salted hash, not the digits. After 5 wrong attempts the keypad locks for 30 seconds.
+If you forget it, clear the app's data in Fire TV settings (this also clears favourites).
 
 ## Install on a Fire TV Stick
 

@@ -21,6 +21,11 @@ class MenuFragment : Fragment(), KeyHandler {
     private val prefs get() = main.app.prefs
     private lateinit var container: LinearLayout
     private val rows = mutableListOf<Pair<TextView, () -> String>>()
+    private var lastClicked: View? = null
+
+    override fun restoreFocus() {
+        (lastClicked ?: rows.firstOrNull()?.first)?.requestFocus()
+    }
 
     override fun onCreateView(inflater: LayoutInflater, parent: ViewGroup?, savedInstanceState: Bundle?): View =
         inflater.inflate(R.layout.fragment_menu, parent, false)
@@ -56,6 +61,7 @@ class MenuFragment : Fragment(), KeyHandler {
         add({ "🔇  Start muted: ${onOff(prefs.muted)}" }) { prefs.muted = !prefs.muted }
 
         addSection("Other")
+        add({ "🔒  Passcode: ${if (prefs.hasPasscode) "On" else "Off"}" }) { passcodeSettings() }
         add({ "❔  Controls" }) { showHelp() }
 
         rows.firstOrNull()?.first?.let { v -> v.post { v.requestFocus() } }
@@ -89,6 +95,7 @@ class MenuFragment : Fragment(), KeyHandler {
             isClickable = true
             text = label()
             setOnClickListener {
+                lastClicked = this
                 onClick()
                 refresh()
             }
@@ -97,7 +104,20 @@ class MenuFragment : Fragment(), KeyHandler {
         container.addView(tv)
     }
 
-    private fun refresh() {
+    private fun passcodeSettings() {
+        if (!prefs.hasPasscode) {
+            main.openPasscode(PasscodeFragment.Mode.SET)
+            return
+        }
+        AlertDialog.Builder(requireContext(), android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle("Passcode")
+            .setItems(arrayOf("Change passcode", "Remove passcode")) { _, which ->
+                main.openPasscode(if (which == 0) PasscodeFragment.Mode.CHANGE else PasscodeFragment.Mode.REMOVE)
+            }
+            .show()
+    }
+
+    fun refresh() {
         if (view == null) return
         rows.forEach { (tv, label) -> tv.text = label() }
     }
