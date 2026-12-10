@@ -1,0 +1,11 @@
+<resources>
+    <color name="bg">#FF000000</color>
+    <color name="panel">#E6121418</color>
+    <color name="panel_solid">#FF15171C</color>
+    <color name="accent">#FFFF4500</color>
+    <color name="star">#FFFFC83D</color>
+    <color name="heart">#FFFF4D6D</color>
+    <color name="text">#FFF2F2F2</color>
+    <color name="text_dim">#FFA0A4AC</color>
+    <color name="focus">#FFFFFFFF</color>
+</resources>

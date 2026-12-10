@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp" android:height="180dp"
+    android:viewportWidth="320" android:viewportHeight="180">
+    <!-- simple wave + play glyph -->
+    <path android:fillColor="#33FFFFFF"
+        android:pathData="M0,130 C40,110 80,150 120,130 C160,110 200,150 240,130 C280,110 300,140 320,130 L320,180 L0,180 Z" />
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M130,50 L130,110 L185,80 Z" />
+</vector>
