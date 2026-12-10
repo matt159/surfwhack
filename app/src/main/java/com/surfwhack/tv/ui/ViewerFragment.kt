@@ -1,5 +1,6 @@
 package com.surfwhack.tv.ui
 
+import android.app.AlertDialog
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -13,13 +14,13 @@ import android.widget.TextView
 import androidx.annotation.OptIn
 import androidx.core.os.bundleOf
 import androidx.fragment.app.Fragment
-import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.MediaItem as ExoItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.imageLoader
 import coil.load
@@ -29,16 +30,16 @@ import coil.request.ImageRequest
 import com.surfwhack.tv.R
 import com.surfwhack.tv.data.Feed
 import com.surfwhack.tv.data.FeedSource
+import com.surfwhack.tv.data.Followable
 import com.surfwhack.tv.data.MediaItem
 import com.surfwhack.tv.data.MediaKind
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
+import com.surfwhack.tv.data.nicheName
 
 /**
  * Full-screen, one-item-at-a-time viewer.
  *
  *  ▼ / ▲      next / previous
- *  ▶          more from this item's subreddit
+ *  ▶          more from this clip's creator
  *  ◀          menu (on the explore page) or back
  *  OK         actions (favourite, star, grid...)   hold OK = quick favourite
  *  ⏯ ⏪ ⏩      pause, seek
@@ -65,6 +66,7 @@ class ViewerFragment : Fragment(), KeyHandler, Feed.Listener {
     private lateinit var actFav: TextView
     private lateinit var actStar: TextView
     private lateinit var actSub: TextView
+    private lateinit var actNiches: TextView
     private lateinit var actGrid: TextView
     private lateinit var actMute: TextView
     private lateinit var progress: ProgressBar
@@ -75,7 +77,6 @@ class ViewerFragment : Fragment(), KeyHandler, Feed.Listener {
     private var player: ExoPlayer? = null
     private var shownKey: String? = null
     private var imageRequest: Disposable? = null
-    private var resolveJob: Job? = null
     private var centerLongPressed = false
     private var lastNavAt = 0L
 
@@ -124,7 +125,9 @@ class ViewerFragment : Fragment(), KeyHandler, Feed.Listener {
 
         actFav.setOnClickListener { toggleFavourite() }
         actStar.setOnClickListener { toggleStar() }
-        actSub.setOnClickListener { hideActions(); openSubreddit() }
+        actSub.setOnClickListener { hideActions(); openCreator() }
+        actNiches = view.findViewById(R.id.actNiches)
+        actNiches.setOnClickListener { showNiches() }
         actGrid.setOnClickListener { hideActions(); main.toggleViewMode() }
         actMute.setOnClickListener { toggleMute() }
         view.findViewById<View>(R.id.actMenu).setOnClickListener { hideActions(); main.openMenu() }
@@ -148,7 +151,6 @@ class ViewerFragment : Fragment(), KeyHandler, Feed.Listener {
         attachPlayer(null)
         handler.removeCallbacksAndMessages(null)
         imageRequest?.dispose()
-        resolveJob?.cancel()
     }
 
     private fun attachPlayer(p: ExoPlayer?) {
@@ -237,39 +239,61 @@ class ViewerFragment : Fragment(), KeyHandler, Feed.Listener {
 
     private val autoAdvanceRunnable = Runnable { if (app.prefs.autoAdvance && actions.visibility != View.VISIBLE) move(+1) }
 
+    private fun creatorOf(item: MediaItem) = Followable(Followable.Type.CREATOR, item.creator, item.creator)
+
     private fun updateTexts(item: MediaItem) {
+        val following = app.prefs.isFollowed(creatorOf(item))
         subText.text = buildString {
-            append("r/").append(item.subreddit)
-            if (app.prefs.isStarred(item.subreddit)) append("  ★")
-            append("   ·   u/").append(item.author)
-            if (item.kind == MediaKind.VIDEO) append(if (item.silent) "   ·   GIF" else "   ·   VIDEO")
-            if (item.redgifsId != null) append(" (redgifs)")
+            append("@").append(item.creator)
+            if (following) append("  ★")
+            if (item.niches.isNotEmpty()) append("   ·   ").append(item.niches.take(3).joinToString(", ") { nicheName(it) })
+            if (item.kind == MediaKind.VIDEO) {
+                if (item.durationSec > 0) append("   ·   ").append(formatDuration(item.durationSec))
+                if (!item.hasAudio) append("   ·   no sound")
+            } else append("   ·   IMAGE")
         }
         titleText.text = item.title
-        val onThisSub = source is FeedSource.Subreddit && (source as FeedSource.Subreddit).name.equals(item.subreddit, true)
+        titleText.visibility = if (item.title.isBlank()) View.GONE else View.VISIBLE
+        val onThisCreator = isCreatorFeed(item)
         hint.text = buildString {
             append("▼ next   ▲ previous")
-            if (!onThisSub) append("   ▶ more from r/").append(item.subreddit)
+            if (!onThisCreator) append("   ▶ more from @").append(item.creator)
             append(if (isRoot) "   ◀ menu" else "   ◀ back")
             append("   OK actions")
         }
         counter.text = "${feed.title}   ${feed.position + 1} / ${feed.items.size}${if (feed.endReached) "" else "+"}"
         badges.text = if (app.prefs.isFavourite(item)) "♥" else ""
         actFav.text = if (app.prefs.isFavourite(item)) "♥ Unfavourite" else "♡ Favourite"
-        actStar.text = if (app.prefs.isStarred(item.subreddit)) "★ Unstar r/${item.subreddit}" else "☆ Star r/${item.subreddit}"
-        actSub.text = "More from r/${item.subreddit}"
-        actSub.visibility = if (onThisSub) View.GONE else View.VISIBLE
+        actStar.text = if (following) "★ Unfollow @${item.creator}" else "☆ Follow @${item.creator}"
+        actSub.text = "More from @${item.creator}"
+        actSub.visibility = if (onThisCreator) View.GONE else View.VISIBLE
+        actNiches.visibility = if (item.niches.isEmpty()) View.GONE else View.VISIBLE
         actGrid.text = "▦ Grid view"
         actMute.text = if (app.prefs.muted) "🔊 Unmute" else "🔇 Mute"
-        actMute.visibility = if (item.kind == MediaKind.VIDEO && !item.silent) View.VISIBLE else View.GONE
+        actMute.visibility = if (item.kind == MediaKind.VIDEO && item.hasAudio) View.VISIBLE else View.GONE
         flashInfo()
+    }
+
+    private fun isCreatorFeed(item: MediaItem): Boolean {
+        val s = source
+        return s is FeedSource.Creator && s.username.equals(item.creator, true)
+    }
+
+    private fun formatDuration(sec: Float): String {
+        val t = sec.toInt()
+        return "%d:%02d".format(t / 60, t % 60)
     }
 
     // --- media -------------------------------------------------------------------------------
 
+    private fun applyScaling() {
+        val fill = app.prefs.fillScreen
+        playerView.resizeMode = if (fill) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
+        image.scaleType = if (fill) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER
+    }
+
     private fun stopMedia() {
         imageRequest?.dispose()
-        resolveJob?.cancel()
         player?.let { it.stop(); it.clearMediaItems() }
         playerView.visibility = View.GONE
         progress.visibility = View.GONE
@@ -289,10 +313,11 @@ class ViewerFragment : Fragment(), KeyHandler, Feed.Listener {
     private fun loadMedia(item: MediaItem) {
         if (view == null) return
         stopMedia()
+        applyScaling()
         when (item.kind) {
             MediaKind.IMAGE -> {
                 spinner.visibility = View.VISIBLE
-                imageRequest = image.load(item.url) {
+                imageRequest = image.load(if (app.prefs.preferHd) item.hdUrl else item.sdUrl) {
                     size(SCREEN_W, SCREEN_H)
                     if (item.thumb.isNotEmpty()) placeholderMemoryCacheKey(MemoryCache.Key(item.thumb))
                     listener(
@@ -304,24 +329,7 @@ class ViewerFragment : Fragment(), KeyHandler, Feed.Listener {
             }
             MediaKind.VIDEO -> {
                 showThumb(item)
-                val rg = item.redgifsId
-                if (rg != null) {
-                    spinner.visibility = View.VISIBLE
-                    resolveJob = viewLifecycleOwner.lifecycleScope.launch {
-                        try {
-                            val url = app.redgifs.resolve(rg)
-                            if (current()?.key == item.key) playVideo(item, url)
-                        } catch (e: Exception) {
-                            if (e is kotlinx.coroutines.CancellationException) throw e
-                            if (current()?.key == item.key) {
-                                spinner.visibility = View.GONE
-                                showMessage("${e.message ?: "Redgifs error"}\n▼ for next")
-                            }
-                        }
-                    }
-                } else {
-                    playVideo(item, item.url)
-                }
+                playVideo(item, if (app.prefs.preferHd) item.hdUrl else item.sdUrl)
             }
         }
         prefetchAround(feed.position)
@@ -331,11 +339,10 @@ class ViewerFragment : Fragment(), KeyHandler, Feed.Listener {
     private fun playVideo(item: MediaItem, url: String) {
         val p = player ?: return
         val builder = ExoItem.Builder().setUri(url).setMediaId(item.key)
-        if (url.substringBefore('?').endsWith(".m3u8")) builder.setMimeType(MimeTypes.APPLICATION_M3U8)
-        else if (url.substringBefore('?').endsWith(".mp4")) builder.setMimeType(MimeTypes.VIDEO_MP4)
+        if (url.substringBefore('?').endsWith(".mp4")) builder.setMimeType(MimeTypes.VIDEO_MP4)
         playerView.visibility = View.VISIBLE
         p.repeatMode = if (app.prefs.autoAdvance) Player.REPEAT_MODE_OFF else Player.REPEAT_MODE_ONE
-        p.volume = if (app.prefs.muted || item.silent) 0f else 1f
+        p.volume = if (app.prefs.muted || !item.hasAudio) 0f else 1f
         p.setMediaItem(builder.build())
         p.prepare()
         p.playWhenReady = true
@@ -360,10 +367,11 @@ class ViewerFragment : Fragment(), KeyHandler, Feed.Listener {
         val loader = ctx.imageLoader
         for (i in index + 1..index + 3) {
             val it = feed.items.getOrNull(i) ?: break
-            val url = if (it.kind == MediaKind.IMAGE && i <= index + 2) it.url else it.thumb
+            val full = if (app.prefs.preferHd) it.hdUrl else it.sdUrl
+            val url = if (it.kind == MediaKind.IMAGE && i <= index + 2) full else it.thumb
             if (url.isEmpty()) continue
             val req = ImageRequest.Builder(ctx).data(url).apply {
-                if (url == it.url) size(SCREEN_W, SCREEN_H) else size(480, 480)
+                if (url == full) size(SCREEN_W, SCREEN_H) else size(480, 480)
             }.build()
             loader.enqueue(req)
         }
@@ -417,28 +425,56 @@ class ViewerFragment : Fragment(), KeyHandler, Feed.Listener {
 
     private fun toggleStar() {
         val item = current() ?: return
-        val now = app.prefs.toggleStar(item.subreddit)
-        main.toast(if (now) "★ Starred r/${item.subreddit}" else "Unstarred r/${item.subreddit}")
+        val now = app.prefs.toggleFollow(creatorOf(item))
+        main.toast(if (now) "★ Following @${item.creator}" else "Unfollowed @${item.creator}")
         updateTexts(item)
-        // The starred-only explore feed depends on this list; refresh it if we're not on it.
-        if (app.prefs.starredOnly && !(isRoot && source == FeedSource.Explore)) app.feeds.reset(FeedSource.Explore)
+        followChanged()
+    }
+
+    /** The following-only explore feed depends on the follow list; refresh it if we're not on it. */
+    private fun followChanged() {
+        if (app.prefs.followingOnly && !(isRoot && source == FeedSource.Explore)) app.feeds.reset(FeedSource.Explore)
+    }
+
+    /** Lists the clip's niches: pick one to open it or follow it. */
+    private fun showNiches() {
+        val item = current() ?: return
+        val niches = item.niches.map { Followable(Followable.Type.NICHE, it, nicheName(it)) }
+        AlertDialog.Builder(requireContext(), android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle("Niches")
+            .setItems(niches.map { (if (app.prefs.isFollowed(it)) "★ " else "") + it.name }.toTypedArray()) { _, which ->
+                val n = niches[which]
+                val following = app.prefs.isFollowed(n)
+                AlertDialog.Builder(requireContext(), android.R.style.Theme_Material_Dialog_Alert)
+                    .setTitle(n.name)
+                    .setItems(arrayOf("Open ${n.name}", if (following) "★ Unfollow" else "☆ Follow")) { _, w ->
+                        if (w == 0) { hideActions(); main.openFeedViewer(n.source) }
+                        else {
+                            val now = app.prefs.toggleFollow(n)
+                            main.toast(if (now) "★ Following ${n.name}" else "Unfollowed ${n.name}")
+                            followChanged()
+                        }
+                    }
+                    .show()
+            }
+            .show()
     }
 
     private fun toggleMute() {
         app.prefs.muted = !app.prefs.muted
         val item = current()
-        player?.volume = if (app.prefs.muted || item?.silent == true) 0f else 1f
+        player?.volume = if (app.prefs.muted || item?.hasAudio == false) 0f else 1f
         item?.let { updateTexts(it) }
     }
 
-    private fun openSubreddit() {
+    private fun openCreator() {
         val item = current() ?: return
-        val s = source
-        if (s is FeedSource.Subreddit && s.name.equals(item.subreddit, true)) {
-            main.toast("Already showing r/${item.subreddit}")
+        if (item.creator.isEmpty()) return
+        if (isCreatorFeed(item)) {
+            main.toast("Already showing @${item.creator}")
             return
         }
-        main.openSubreddit(item.subreddit)
+        main.openFeedViewer(FeedSource.Creator(item.creator))
     }
 
     private fun togglePause() {
@@ -449,6 +485,8 @@ class ViewerFragment : Fragment(), KeyHandler, Feed.Listener {
     }
 
     override fun restoreFocus() {
+        if (view == null) return
+        applyScaling() // "Fill screen" may have changed in the menu
         if (actions.visibility == View.VISIBLE) actFav.requestFocus() else view?.requestFocus()
     }
 
@@ -471,7 +509,7 @@ class ViewerFragment : Fragment(), KeyHandler, Feed.Listener {
                 if (down) move(-1); return true
             }
             KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                if (down && event.repeatCount == 0) openSubreddit(); return true
+                if (down && event.repeatCount == 0) openCreator(); return true
             }
             KeyEvent.KEYCODE_DPAD_LEFT -> {
                 if (down && event.repeatCount == 0) { if (isRoot) main.openMenu() else main.goBack() }

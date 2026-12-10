@@ -85,21 +85,28 @@
             android:textSize="15sp" />
 
         <!-- actions, shown when OK is pressed -->
-        <LinearLayout
+        <HorizontalScrollView
             android:id="@+id/actions"
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
-            android:orientation="horizontal"
+            android:scrollbars="none"
             android:visibility="gone">
 
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
             <TextView android:id="@+id/actFav" style="@style/TvButton" android:text="♡ Favourite" />
-            <TextView android:id="@+id/actStar" style="@style/TvButton" android:layout_marginStart="12dp" android:text="☆ Star" />
-            <TextView android:id="@+id/actSub" style="@style/TvButton" android:layout_marginStart="12dp" android:text="More from r/" />
+            <TextView android:id="@+id/actStar" style="@style/TvButton" android:layout_marginStart="12dp" android:text="☆ Follow" />
+            <TextView android:id="@+id/actSub" style="@style/TvButton" android:layout_marginStart="12dp" android:text="More from" />
+            <TextView android:id="@+id/actNiches" style="@style/TvButton" android:layout_marginStart="12dp" android:text="# Niches…" />
             <TextView android:id="@+id/actGrid" style="@style/TvButton" android:layout_marginStart="12dp" android:text="▦ Grid view" />
             <TextView android:id="@+id/actMute" style="@style/TvButton" android:layout_marginStart="12dp" android:text="🔇 Mute" />
             <TextView android:id="@+id/actMenu" style="@style/TvButton" android:layout_marginStart="12dp" android:text="☰ Menu" />
         </LinearLayout>
+        </HorizontalScrollView>
     </LinearLayout>
 
     <ProgressBar

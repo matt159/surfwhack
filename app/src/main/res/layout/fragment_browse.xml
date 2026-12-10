@@ -17,7 +17,7 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="Subreddits"
+            android:text="Niches &amp; creators"
             android:textColor="@color/text"
             android:textSize="28sp"
             android:textStyle="bold" />
@@ -29,7 +29,7 @@
             android:layout_marginStart="32dp"
             android:layout_weight="1"
             android:background="@drawable/edit_bg"
-            android:hint="🔍  Search subreddits"
+            android:hint="🔍  Search niches, creators and clips"
             android:imeOptions="actionSearch"
             android:inputType="text"
             android:paddingStart="20dp"
@@ -46,7 +46,7 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginTop="8dp"
-        android:text="OK opens media · ▶ then OK stars · ☰ / Play also stars"
+        android:text="OK opens · ▶ then OK follows · ☰ / ⏯ also follows"
         android:textColor="@color/text_dim"
         android:textSize="15sp" />
 

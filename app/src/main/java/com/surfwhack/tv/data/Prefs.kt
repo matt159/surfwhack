@@ -5,16 +5,17 @@ import android.content.SharedPreferences
 import org.json.JSONArray
 import java.io.File
 
-/** Settings, starred subreddits and favourite media. Everything is local to the device. */
+/** Settings, followed niches/creators and favourite media. Everything is local to the device. */
 class Prefs(context: Context) {
     private val sp: SharedPreferences = context.getSharedPreferences("surfwhack", Context.MODE_PRIVATE)
-    private val favFile = File(context.filesDir, "favourites.json")
+    private val favFile = File(context.filesDir, "favourites_redgifs.json")
 
     // ---- settings -------------------------------------------------------------------------
 
-    var starredOnly: Boolean
-        get() = sp.getBoolean("starredOnly", false)
-        set(v) = sp.edit().putBoolean("starredOnly", v).apply()
+    /** Explore page shows only followed niches & creators. */
+    var followingOnly: Boolean
+        get() = sp.getBoolean("followingOnly", false)
+        set(v) = sp.edit().putBoolean("followingOnly", v).apply()
 
     var mediaFilter: MediaFilter
         get() = runCatching { MediaFilter.valueOf(sp.getString("mediaFilter", null)!!) }.getOrDefault(MediaFilter.ALL)
@@ -28,9 +29,15 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("gridView", false)
         set(v) = sp.edit().putBoolean("gridView", v).apply()
 
-    var showNsfw: Boolean
-        get() = sp.getBoolean("showNsfw", false)
-        set(v) = sp.edit().putBoolean("showNsfw", v).apply()
+    /** Full-quality video; off = the lighter "mobile" encodes. */
+    var preferHd: Boolean
+        get() = sp.getBoolean("preferHd", true)
+        set(v) = sp.edit().putBoolean("preferHd", v).apply()
+
+    /** Zoom media to fill the screen (crops portrait clips) instead of fitting. */
+    var fillScreen: Boolean
+        get() = sp.getBoolean("fillScreen", false)
+        set(v) = sp.edit().putBoolean("fillScreen", v).apply()
 
     var autoAdvance: Boolean
         get() = sp.getBoolean("autoAdvance", false)
@@ -40,28 +47,30 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("muted", false)
         set(v) = sp.edit().putBoolean("muted", v).apply()
 
-    // ---- starred subreddits ---------------------------------------------------------------
+    // ---- followed niches & creators ("starred") --------------------------------------------
 
-    private var starredCache: MutableList<String>? = null
+    private var followCache: MutableList<Followable>? = null
 
-    /** Starred subreddit names in the order they were starred, original casing kept. */
-    val starred: List<String>
-        get() = starredList().toList()
+    /** In the order they were followed. */
+    val followed: List<Followable>
+        get() = followList().toList()
 
-    private fun starredList(): MutableList<String> = starredCache ?: run {
-        val arr = runCatching { JSONArray(sp.getString("starred", "[]")) }.getOrDefault(JSONArray())
-        MutableList(arr.length()) { arr.getString(it) }.also { starredCache = it }
+    private fun followList(): MutableList<Followable> = followCache ?: run {
+        val arr = runCatching { JSONArray(sp.getString("followed", "[]")) }.getOrDefault(JSONArray())
+        val list = mutableListOf<Followable>()
+        for (i in 0 until arr.length()) runCatching { list.add(Followable.fromJson(arr.getJSONObject(i))) }
+        list.also { followCache = it }
     }
 
-    fun isStarred(name: String) = starredList().any { it.equals(name, ignoreCase = true) }
+    fun isFollowed(f: Followable) = followList().any { it.storeKey == f.storeKey }
 
-    /** Toggles a subreddit's star; returns the new state. */
-    fun toggleStar(name: String): Boolean {
-        val list = starredList()
-        val idx = list.indexOfFirst { it.equals(name, ignoreCase = true) }
-        val nowStarred = if (idx >= 0) { list.removeAt(idx); false } else { list.add(name); true }
-        sp.edit().putString("starred", JSONArray(list).toString()).apply()
-        return nowStarred
+    /** Toggles following; returns the new state. */
+    fun toggleFollow(f: Followable): Boolean {
+        val list = followList()
+        val idx = list.indexOfFirst { it.storeKey == f.storeKey }
+        val now = if (idx >= 0) { list.removeAt(idx); false } else { list.add(f.copy(meta = "")); true }
+        sp.edit().putString("followed", JSONArray().apply { list.forEach { put(it.toJson()) } }.toString()).apply()
+        return now
     }
 
     // ---- favourite media ------------------------------------------------------------------

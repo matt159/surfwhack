@@ -8,7 +8,6 @@ import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.surfwhack.tv.data.FeedStore
 import com.surfwhack.tv.data.Prefs
-import com.surfwhack.tv.data.RedditApi
 import com.surfwhack.tv.data.RedgifsApi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -20,7 +19,6 @@ import java.util.concurrent.TimeUnit
 class App : Application(), ImageLoaderFactory {
     lateinit var prefs: Prefs; private set
     lateinit var http: OkHttpClient; private set
-    lateinit var reddit: RedditApi; private set
     lateinit var redgifs: RedgifsApi; private set
     lateinit var feeds: FeedStore; private set
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -37,15 +35,11 @@ class App : Application(), ImageLoaderFactory {
                 val req = chain.request()
                 val b = req.newBuilder()
                 if (req.header("User-Agent") == null) b.header("User-Agent", USER_AGENT)
-                // Answer Reddit's "are you over 18?" interstitial up front, like a browser that
-                // already clicked "yes". Content filtering is still done by the in-app NSFW toggle.
-                if (req.url.host == "reddit.com" || req.url.host.endsWith(".reddit.com")) b.header("Cookie", "over18=1")
                 chain.proceed(b.build())
             }
             .build()
-        reddit = RedditApi(http)
         redgifs = RedgifsApi(http)
-        feeds = FeedStore(reddit, prefs, appScope)
+        feeds = FeedStore(redgifs, prefs, appScope)
     }
 
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)

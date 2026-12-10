@@ -18,6 +18,8 @@ import coil.load
 import com.surfwhack.tv.R
 import com.surfwhack.tv.data.Feed
 import com.surfwhack.tv.data.FeedSource
+import com.surfwhack.tv.data.Followable
+import com.surfwhack.tv.data.nicheName
 import com.surfwhack.tv.data.MediaItem
 import com.surfwhack.tv.data.MediaKind
 
@@ -121,16 +123,23 @@ class GridFragment : Fragment(), KeyHandler, Feed.Listener {
             main.toast(if (now) "♥ Added to favourites" else "Removed from favourites")
             adapter.notifyItemChanged(pos)
         }
-        labels += if (prefs.isStarred(item.subreddit)) "★ Unstar r/${item.subreddit}" else "☆ Star r/${item.subreddit}"
+        val creator = Followable(Followable.Type.CREATOR, item.creator, item.creator)
+        labels += if (prefs.isFollowed(creator)) "★ Unfollow @${item.creator}" else "☆ Follow @${item.creator}"
         actions += {
-            val now = prefs.toggleStar(item.subreddit)
-            main.toast(if (now) "★ Starred r/${item.subreddit}" else "Unstarred r/${item.subreddit}")
-            if (prefs.starredOnly && !(isRoot && source == FeedSource.Explore)) app.feeds.reset(FeedSource.Explore)
+            val now = prefs.toggleFollow(creator)
+            main.toast(if (now) "★ Following @${item.creator}" else "Unfollowed @${item.creator}")
+            if (prefs.followingOnly && !(isRoot && source == FeedSource.Explore)) app.feeds.reset(FeedSource.Explore)
         }
         val s = source
-        if (!(s is FeedSource.Subreddit && s.name.equals(item.subreddit, true))) {
-            labels += "More from r/${item.subreddit}"
-            actions += { feed.position = pos; main.openSubreddit(item.subreddit) }
+        if (!(s is FeedSource.Creator && s.username.equals(item.creator, true))) {
+            labels += "More from @${item.creator}"
+            actions += { feed.position = pos; main.openFeedViewer(FeedSource.Creator(item.creator)) }
+        }
+        item.niches.take(4).forEach { n ->
+            if (!(s is FeedSource.Niche && s.nicheId == n)) {
+                labels += "# ${nicheName(n)}"
+                actions += { feed.position = pos; main.openFeed(FeedSource.Niche(n, nicheName(n))) }
+            }
         }
         labels += "⛶ Full-screen view"
         actions += { feed.position = pos; main.toggleViewMode() }
@@ -190,7 +199,7 @@ class GridFragment : Fragment(), KeyHandler, Feed.Listener {
             val v = LayoutInflater.from(parent.context).inflate(R.layout.item_tile, parent, false)
             val usable = parent.width - parent.paddingLeft - parent.paddingRight
             val w = if (usable > 0) usable / SPAN else 360
-            v.layoutParams.height = (w * 0.62f).toInt()
+            v.layoutParams.height = (w * 1.3f).toInt() // clips are mostly portrait
             return TileHolder(v)
         }
 
@@ -222,21 +231,21 @@ class GridFragment : Fragment(), KeyHandler, Feed.Listener {
         private val label: TextView = v.findViewById(R.id.label)
 
         fun bind(item: MediaItem) {
-            thumb.load(item.thumb.ifEmpty { if (item.kind == MediaKind.IMAGE) item.url else null }) {
+            thumb.load(item.thumb.ifEmpty { item.poster }) {
                 size(480, 480)
             }
             kind.text = buildString {
                 if (app.prefs.isFavourite(item)) append("♥ ")
-                append(if (item.kind == MediaKind.VIDEO) (if (item.silent) "GIF" else "▶") else "IMG")
+                append(if (item.kind == MediaKind.VIDEO) (if (item.hasAudio) "▶ 🔊" else "▶") else "IMG")
             }
-            label.text = "r/${item.subreddit} · ${item.title}"
+            label.text = "@${item.creator}" + if (item.title.isNotBlank()) " · ${item.title}" else ""
         }
     }
 
     companion object {
         private const val ARG_SOURCE = "source"
         private const val ARG_ROOT = "root"
-        private const val SPAN = 5
+        private const val SPAN = 6
 
         fun create(source: FeedSource, root: Boolean) = GridFragment().apply {
             arguments = bundleOf(ARG_SOURCE to source.id, ARG_ROOT to root)

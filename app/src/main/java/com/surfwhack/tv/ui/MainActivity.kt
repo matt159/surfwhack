@@ -119,12 +119,12 @@ class MainActivity : FragmentActivity() {
         push(ViewerFragment.create(source, root = false))
     }
 
-    /** "More from this subreddit" (right arrow in the viewer). */
-    fun openSubreddit(name: String) {
-        push(ViewerFragment.create(FeedSource.Subreddit(name), root = false))
+    /** "More from this creator/niche" from the viewer: always full screen, ◀ comes back. */
+    fun openFeedViewer(source: FeedSource) {
+        push(ViewerFragment.create(source, root = false))
     }
 
-    fun openSubredditList() = push(SubredditsFragment())
+    fun openBrowse() = push(BrowseFragment())
 
     fun goBack() {
         if (fm.backStackEntryCount > 0) fm.popBackStack() else showHome()

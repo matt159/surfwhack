@@ -6,53 +6,173 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
+import java.net.URLEncoder
 
-/** Resolves a redgifs id to a playable mp4 using redgifs' temporary (anonymous) token. */
+class ApiException(message: String) : IOException(message)
+
+class Page<T>(val items: List<T>, val nextPage: Int?)
+
+/**
+ * Redgifs' web API, used the same way their website uses it: an anonymous temporary token,
+ * no account. The token is tied to our IP address and user agent, so it's re-requested
+ * whenever Redgifs says it no longer matches (e.g. the VPN changed server).
+ */
 class RedgifsApi(private val http: OkHttpClient) {
     private val lock = Mutex()
     private var token: String? = null
     private var tokenTime = 0L
-    private val cache = object : LinkedHashMap<String, String>(64, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > 200
-    }
 
-    private suspend fun token(force: Boolean = false): String = lock.withLock {
+    private suspend fun token(force: Boolean): String = lock.withLock {
         val now = System.currentTimeMillis()
-        token?.takeIf { !force && now - tokenTime < 20 * 60 * 60 * 1000L }?.let { return@withLock it }
+        token?.takeIf { !force && now - tokenTime < 12 * 60 * 60 * 1000L }?.let { return@withLock it }
         val json = withContext(Dispatchers.IO) {
-            http.newCall(Request.Builder().url("https://api.redgifs.com/v2/auth/temporary").build()).execute().use { r ->
-                if (!r.isSuccessful) throw ApiException("Redgifs login failed (${r.code})")
+            http.newCall(Request.Builder().url("$BASE/v2/auth/temporary").build()).execute().use { r ->
+                if (!r.isSuccessful) throw ApiException("Couldn't connect to Redgifs (${r.code}).")
                 JSONObject(r.body!!.string())
             }
         }
         json.getString("token").also { token = it; tokenTime = now }
     }
 
-    /** Returns the HD (or SD) mp4 url for [id]. */
-    suspend fun resolve(id: String, preferHd: Boolean = true): String {
-        synchronized(cache) { cache[id] }?.let { return it }
-        var attempt = 0
-        while (true) {
+    private suspend fun get(pathAndQuery: String): String {
+        for (attempt in 0..1) {
             val tok = token(force = attempt > 0)
-            val result = withContext(Dispatchers.IO) {
-                val req = Request.Builder()
-                    .url("https://api.redgifs.com/v2/gifs/$id")
-                    .header("Authorization", "Bearer $tok")
-                    .build()
+            val result: String? = withContext(Dispatchers.IO) {
+                val req = Request.Builder().url(BASE + pathAndQuery).header("Authorization", "Bearer $tok").build()
                 http.newCall(req).execute().use { r ->
-                    if (r.code == 401 && attempt == 0) return@use null
-                    if (r.code == 404 || r.code == 410) throw ApiException("Redgifs clip was removed")
-                    if (!r.isSuccessful) throw ApiException("Redgifs error ${r.code}")
-                    JSONObject(r.body!!.string())
+                    when {
+                        r.code == 401 && attempt == 0 -> null // token expired / IP changed: get a new one
+                        r.code == 429 -> throw ApiException("Redgifs rate limit hit — wait a minute.")
+                        r.code == 404 -> throw ApiException("Not found.")
+                        r.code == 403 || r.code == 451 -> throw ApiException(
+                            "Redgifs refused access (${r.code}). It may be blocked where your VPN server is — try a different US state."
+                        )
+                        !r.isSuccessful -> throw ApiException("Redgifs error ${r.code}")
+                        else -> r.body!!.string()
+                    }
                 }
             }
-            if (result == null) { attempt++; continue }
-            val urls = result.getJSONObject("gif").getJSONObject("urls")
-            val url = (if (preferHd) urls.optString("hd") else "").ifEmpty { urls.optString("sd") }
-            if (url.isEmpty()) throw ApiException("Redgifs clip has no video")
-            synchronized(cache) { cache[id] = url }
-            return url
+            if (result != null) return result
         }
+        throw ApiException("Redgifs login failed.")
+    }
+
+    private suspend fun getObject(pathAndQuery: String) = get(pathAndQuery).let { JSONObject(it) }
+
+    private suspend fun gifPage(pathAndQuery: String, page: Int, hasPages: Boolean = true): Page<MediaItem> {
+        val json = getObject(pathAndQuery)
+        return withContext(Dispatchers.Default) {
+            val arr = json.optJSONArray("gifs") ?: JSONArray()
+            val out = ArrayList<MediaItem>(arr.length())
+            for (i in 0 until arr.length()) {
+                arr.optJSONObject(i)?.let { MediaItem.fromRedgifs(it) }?.let(out::add)
+            }
+            val pages = json.optInt("pages", 1)
+            Page(out, if (hasPages && page < pages && out.isNotEmpty()) page + 1 else null)
+        }
+    }
+
+    private fun typeParam(type: String?) = if (type != null) "&type=$type" else ""
+
+    // ---- media feeds -------------------------------------------------------------------------
+
+    /** Redgifs' front-page trending feed: one page of ~100 videos. */
+    suspend fun trending(): Page<MediaItem> = gifPage("/v2/feeds/trending/popular", 1, hasPages = false)
+
+    /** All of Redgifs, or a text search. [type] is "g" (videos) or "i" (images). */
+    suspend fun search(text: String?, sort: SortMode, type: String?, page: Int, count: Int): Page<MediaItem> {
+        val order = when (sort) {
+            SortMode.HOT, SortMode.TOP_WEEK -> "top7"
+            SortMode.TOP_MONTH -> "top28"
+            SortMode.TOP_ALL -> "top"
+            SortMode.NEW -> "latest"
+        }
+        val q = if (text.isNullOrBlank()) "" else "search_text=${enc(text)}&"
+        return gifPage("/v2/gifs/search?${q}order=$order&count=$count&page=$page${typeParam(type)}", page)
+    }
+
+    suspend fun niche(id: String, sort: SortMode, type: String?, page: Int, count: Int): Page<MediaItem> {
+        val order = when (sort) {
+            SortMode.HOT -> "hot"
+            SortMode.NEW -> "latest"
+            else -> "best"
+        }
+        return gifPage("/v2/niches/${enc(id)}/gifs?order=$order&count=$count&page=$page${typeParam(type)}", page)
+    }
+
+    suspend fun creator(username: String, sort: SortMode, type: String?, page: Int, count: Int): Page<MediaItem> {
+        val order = when (sort) {
+            SortMode.HOT -> "trending"
+            SortMode.TOP_WEEK -> "top7"
+            SortMode.TOP_MONTH -> "top28"
+            SortMode.TOP_ALL -> "top"
+            SortMode.NEW -> "latest"
+        }
+        return gifPage("/v2/users/${enc(username)}/search?order=$order&count=$count&page=$page${typeParam(type)}", page)
+    }
+
+    // ---- browsing niches & creators -------------------------------------------------------------
+
+    suspend fun trendingNiches(): List<Followable> = parseNiches(getObject("/v2/niches/trending")).items
+
+    /** All niches, most popular first. */
+    suspend fun niches(page: Int): Page<Followable> = parseNiches(getObject("/v2/niches?count=100&page=$page"))
+
+    suspend fun searchNiches(query: String, page: Int): Page<Followable> =
+        parseNiches(getObject("/v2/search/niches?query=${enc(query)}&page=$page"))
+
+    suspend fun searchCreators(query: String, page: Int): Page<Followable> {
+        val json = getObject("/v2/search/creators?query=${enc(query)}&page=$page")
+        return withContext(Dispatchers.Default) {
+            val arr = json.optJSONArray("items") ?: JSONArray()
+            val out = ArrayList<Followable>()
+            for (i in 0 until arr.length()) {
+                val u = arr.optJSONObject(i) ?: continue
+                val username = u.optString("username")
+                if (username.isEmpty()) continue
+                val gifs = u.optInt("publishedGifs", u.optInt("gifs"))
+                val display = u.optString("name").trim().takeIf { it.isNotEmpty() && it != "null" && !it.equals(username, true) }
+                val meta = buildString {
+                    if (display != null) append(display).append("  ·  ")
+                    append("${compact(gifs)} posts  ·  ${compact(u.optInt("followers"))} followers")
+                    if (u.optBoolean("verified")) append("  ·  ✔")
+                }
+                out.add(Followable(Followable.Type.CREATOR, username, username, meta))
+            }
+            Page(out, pageAfter(json, out.size))
+        }
+    }
+
+    private suspend fun parseNiches(json: JSONObject) = withContext(Dispatchers.Default) {
+        val arr = json.optJSONArray("niches") ?: JSONArray()
+        val out = ArrayList<Followable>()
+        for (i in 0 until arr.length()) {
+            val n = arr.optJSONObject(i) ?: continue
+            val id = n.optString("id")
+            if (id.isEmpty()) continue
+            val meta = "${compact(n.optInt("gifs"))} posts  ·  ${compact(n.optInt("subscribers"))} subscribers"
+            out.add(Followable(Followable.Type.NICHE, id, n.optString("name", id), meta))
+        }
+        Page(out, pageAfter(json, out.size))
+    }
+
+    private fun pageAfter(json: JSONObject, got: Int): Int? {
+        val page = json.optInt("page", 1)
+        return if (got > 0 && page < json.optInt("pages", 1)) page + 1 else null
+    }
+
+    private fun compact(n: Int): String = when {
+        n >= 1_000_000 -> String.format(java.util.Locale.US, "%.1fM", n / 1_000_000f)
+        n >= 1_000 -> String.format(java.util.Locale.US, "%.1fk", n / 1_000f)
+        else -> n.toString()
+    }
+
+    private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
+
+    companion object {
+        private const val BASE = "https://api.redgifs.com"
     }
 }

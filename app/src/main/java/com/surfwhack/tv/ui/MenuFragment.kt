@@ -31,12 +31,12 @@ class MenuFragment : Fragment(), KeyHandler {
 
         addSection("Browse")
         add({ "🏠  Explore" }) { main.closeMenu(); main.showHome() }
-        add({ "📋  Subreddits" }) { main.openSubredditList() }
+        add({ "#  Niches & creators" }) { main.openBrowse() }
         add({ "♥  Favourites (${prefs.favourites.size})" }) { main.openFeed(FeedSource.Favourites) }
 
         addSection("Explore page")
-        add({ "★  Starred only: ${onOff(prefs.starredOnly)}" }) {
-            prefs.starredOnly = !prefs.starredOnly
+        add({ "★  Following only: ${onOff(prefs.followingOnly)} (${prefs.followed.size})" }) {
+            prefs.followingOnly = !prefs.followingOnly
             main.app.feeds.reset(FeedSource.Explore)
         }
 
@@ -50,12 +50,10 @@ class MenuFragment : Fragment(), KeyHandler {
             prefs.sort = SortMode.entries[(prefs.sort.ordinal + 1) % SortMode.entries.size]
             main.settingsChanged()
         }
+        add({ "⛶  Fill screen: ${onOff(prefs.fillScreen)}" }) { prefs.fillScreen = !prefs.fillScreen }
+        add({ "📺  Quality: ${if (prefs.preferHd) "HD" else "SD (faster)"}" }) { prefs.preferHd = !prefs.preferHd }
         add({ "⏭  Auto-advance: ${onOff(prefs.autoAdvance)}" }) { prefs.autoAdvance = !prefs.autoAdvance }
         add({ "🔇  Start muted: ${onOff(prefs.muted)}" }) { prefs.muted = !prefs.muted }
-        add({ "🔞  NSFW (most Redgifs): ${onOff(prefs.showNsfw)}" }) {
-            prefs.showNsfw = !prefs.showNsfw
-            main.settingsChanged()
-        }
 
         addSection("Other")
         add({ "❔  Controls" }) { showHelp() }
@@ -111,9 +109,9 @@ class MenuFragment : Fragment(), KeyHandler {
                 """
                 Full-screen view
                   ▼ / ▲   next / previous
-                  ▶       more from this subreddit
+                  ▶       more from this creator
                   ◀       back (or this menu on the explore page)
-                  OK      actions: favourite, star subreddit, grid…
+                  OK      actions: favourite, follow, niches, grid…
                   Hold OK quick favourite
                   ⏯ ⏪ ⏩   pause / seek ±10s
                   ☰       this menu
@@ -122,9 +120,9 @@ class MenuFragment : Fragment(), KeyHandler {
                   OK opens full screen, hold OK or ☰ for actions,
                   ◀ on the first column goes back / opens the menu.
 
-                Subreddits
-                  Type to search. OK opens a subreddit,
-                  ▶ then OK (or ⏯ / ☰) stars it.
+                Niches & creators
+                  Type to search. OK opens one,
+                  ▶ then OK (or ⏯ / ☰) follows it.
                 """.trimIndent()
             )
             .setPositiveButton("OK", null)

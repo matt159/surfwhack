@@ -1,97 +1,159 @@
 package com.surfwhack.tv.data
 
+import org.json.JSONArray
 import org.json.JSONObject
 
 enum class MediaKind { IMAGE, VIDEO }
 
-/**
- * One piece of displayable media. A reddit gallery post is expanded into several of these.
- */
+/** One Redgifs clip or image. */
 data class MediaItem(
-    val key: String,
-    val postId: String,
-    val subreddit: String,
+    val id: String,
+    val creator: String,
+    /** Description, or the tags when there's no description. */
     val title: String,
-    val author: String,
-    val permalink: String,
+    val niches: List<String>,
     val kind: MediaKind,
-    /** Image URL or video URL (HLS/mp4). Empty for redgifs items until resolved. */
-    val url: String,
-    /** Small preview used in the grid and as a placeholder while full media loads. */
+    /** Full quality video (mp4) or large image. */
+    val hdUrl: String,
+    /** Lower quality video / medium image. */
+    val sdUrl: String,
+    /** Small still used in the grid and as a placeholder. */
     val thumb: String,
+    /** Full-size still for videos (shown until the first frame renders). */
+    val poster: String,
     val width: Int,
     val height: Int,
-    val nsfw: Boolean,
-    /** Silent looping clip (gif converted to mp4) rather than a real video. */
-    val silent: Boolean = false,
-    /** Non-null when the media lives on redgifs and has to be resolved at play time. */
-    val redgifsId: String? = null,
+    val hasAudio: Boolean,
+    val durationSec: Float,
 ) {
+    val key get() = id
+    val portrait get() = height > width
+
     fun toJson(): JSONObject = JSONObject().apply {
-        put("key", key); put("postId", postId); put("subreddit", subreddit)
-        put("title", title); put("author", author); put("permalink", permalink)
-        put("kind", kind.name); put("url", url); put("thumb", thumb)
-        put("width", width); put("height", height); put("nsfw", nsfw)
-        put("silent", silent); if (redgifsId != null) put("redgifsId", redgifsId)
+        put("id", id); put("creator", creator); put("title", title)
+        put("niches", JSONArray(niches)); put("kind", kind.name)
+        put("hd", hdUrl); put("sd", sdUrl); put("thumb", thumb); put("poster", poster)
+        put("w", width); put("h", height); put("audio", hasAudio); put("dur", durationSec.toDouble())
     }
 
     companion object {
         fun fromJson(o: JSONObject) = MediaItem(
-            key = o.getString("key"),
-            postId = o.optString("postId"),
-            subreddit = o.optString("subreddit"),
+            id = o.getString("id"),
+            creator = o.optString("creator"),
             title = o.optString("title"),
-            author = o.optString("author"),
-            permalink = o.optString("permalink"),
-            kind = runCatching { MediaKind.valueOf(o.getString("kind")) }.getOrDefault(MediaKind.IMAGE),
-            url = o.optString("url"),
+            niches = o.optJSONArray("niches").strings(),
+            kind = runCatching { MediaKind.valueOf(o.getString("kind")) }.getOrDefault(MediaKind.VIDEO),
+            hdUrl = o.optString("hd"),
+            sdUrl = o.optString("sd"),
             thumb = o.optString("thumb"),
-            width = o.optInt("width"),
-            height = o.optInt("height"),
-            nsfw = o.optBoolean("nsfw"),
-            silent = o.optBoolean("silent"),
-            redgifsId = if (o.has("redgifsId")) o.getString("redgifsId") else null,
+            poster = o.optString("poster"),
+            width = o.optInt("w"),
+            height = o.optInt("h"),
+            hasAudio = o.optBoolean("audio"),
+            durationSec = o.optDouble("dur", 0.0).toFloat(),
+        )
+
+        /** Parses one entry of a Redgifs `gifs` array. */
+        fun fromRedgifs(g: JSONObject): MediaItem? {
+            val id = g.optString("id").ifEmpty { return null }
+            val urls = g.optJSONObject("urls") ?: return null
+            val kind = if (g.optInt("type", 1) == 2) MediaKind.IMAGE else MediaKind.VIDEO
+            val hd = urls.optString("hd")
+            val sd = urls.optString("sd")
+            if (hd.isEmpty() && sd.isEmpty()) return null
+            val tags = g.optJSONArray("tags").strings()
+            val desc = g.optString("description").takeIf { it.isNotBlank() && it != "null" }
+                ?.lineSequence()?.firstOrNull { it.isNotBlank() }?.trim()
+            return MediaItem(
+                id = id,
+                creator = g.optString("userName"),
+                title = desc ?: tags.joinToString(" · "),
+                niches = g.optJSONArray("niches").strings(),
+                kind = kind,
+                hdUrl = hd.ifEmpty { sd },
+                sdUrl = sd.ifEmpty { hd },
+                thumb = urls.optString("thumbnail").ifEmpty { urls.optString("poster") },
+                poster = urls.optString("poster").ifEmpty { urls.optString("thumbnail") },
+                width = g.optInt("width"),
+                height = g.optInt("height"),
+                hasAudio = g.optBoolean("hasAudio"),
+                durationSec = g.optDouble("duration", 0.0).toFloat(),
+            )
+        }
+    }
+}
+
+fun JSONArray?.strings(): List<String> {
+    if (this == null) return emptyList()
+    return List(length()) { optString(it) }.filter { it.isNotEmpty() && it != "null" }
+}
+
+/** A niche (topic feed) or creator the user can follow (the "star"). */
+data class Followable(val type: Type, val id: String, val name: String, val meta: String = "") {
+    enum class Type { NICHE, CREATOR }
+
+    val display get() = if (type == Type.CREATOR) "@$name" else name
+    val source: FeedSource get() = if (type == Type.CREATOR) FeedSource.Creator(id) else FeedSource.Niche(id, name)
+    val storeKey get() = "${type.name}:${id.lowercase()}"
+
+    fun toJson() = JSONObject().apply { put("type", type.name); put("id", id); put("name", name) }
+
+    companion object {
+        fun fromJson(o: JSONObject) = Followable(
+            runCatching { Type.valueOf(o.getString("type")) }.getOrDefault(Type.NICHE),
+            o.getString("id"), o.optString("name", o.getString("id")),
         )
     }
 }
 
-data class SubredditInfo(
-    val name: String,
-    val title: String,
-    val subscribers: Long,
-    val nsfw: Boolean,
-)
-
 enum class MediaFilter(val label: String) { ALL("Videos & images"), VIDEOS("Videos only"), IMAGES("Images only") }
 
-enum class SortMode(val label: String, val path: String, val query: String) {
-    HOT("Hot", "hot", ""),
-    TOP_DAY("Top today", "top", "&t=day"),
-    TOP_WEEK("Top this week", "top", "&t=week"),
-    TOP_ALL("Top all time", "top", "&t=all"),
-    NEW("New", "new", ""),
+enum class SortMode(val label: String) {
+    HOT("Trending"),
+    TOP_WEEK("Top this week"),
+    TOP_MONTH("Top this month"),
+    TOP_ALL("Top all time"),
+    NEW("Newest"),
 }
 
 /** Where a feed's media comes from. */
 sealed class FeedSource {
-    /** Main explore page: r/popular, or the starred subreddits when "starred only" is on. */
+    /** Main explore page: trending, or the followed niches/creators when "following only" is on. */
     data object Explore : FeedSource()
-    data class Subreddit(val name: String) : FeedSource()
+    data class Niche(val nicheId: String, val name: String) : FeedSource()
+    data class Creator(val username: String) : FeedSource()
+    data class Search(val text: String) : FeedSource()
     data object Favourites : FeedSource()
 
     val id: String
         get() = when (this) {
             Explore -> "explore"
             Favourites -> "favourites"
-            is Subreddit -> "r/" + name.lowercase()
+            is Niche -> "n/$nicheId/$name"
+            is Creator -> "u/" + username.lowercase()
+            is Search -> "s/$text"
+        }
+
+    val title: String
+        get() = when (this) {
+            Explore -> "Explore"
+            Favourites -> "Favourites"
+            is Niche -> name
+            is Creator -> "@$username"
+            is Search -> "\"$text\""
         }
 
     companion object {
         fun fromId(id: String): FeedSource = when {
-            id == "explore" -> Explore
             id == "favourites" -> Favourites
-            id.startsWith("r/") -> Subreddit(id.removePrefix("r/"))
+            id.startsWith("n/") -> id.removePrefix("n/").let { Niche(it.substringBefore('/'), it.substringAfter('/', it)) }
+            id.startsWith("u/") -> Creator(id.removePrefix("u/"))
+            id.startsWith("s/") -> Search(id.removePrefix("s/"))
             else -> Explore
         }
     }
 }
+
+/** "just-boobs" → "Just Boobs" (niche ids are slugs of their names). */
+fun nicheName(id: String): String =
+    id.split('-').joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
