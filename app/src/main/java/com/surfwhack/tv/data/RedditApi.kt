@@ -1,96 +1,74 @@
 package com.surfwhack.tv.data
 
-import android.util.Base64
+import android.util.Xml
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
+import org.xmlpull.v1.XmlPullParser
 import java.io.IOException
 import java.net.URLEncoder
 
-class ApiException(message: String) : IOException(message)
+open class ApiException(message: String) : IOException(message)
+
+/** Reddit refused us (rate limit / anti-bot page), as opposed to e.g. a private subreddit. */
+class BlockedException(message: String) : ApiException(message)
 
 class Listing<T>(val items: List<T>, val after: String?)
 
 /**
- * Minimal Reddit client. Uses the public JSON endpoints by default; if a Reddit
- * "installed app" client id is configured it switches to OAuth (higher rate limits,
- * fewer blocks).
+ * Reads Reddit without any API key or account, the same way a browser does:
+ *
+ *  1. the `.json` version of normal pages on www.reddit.com,
+ *  2. the same on old.reddit.com if www refuses,
+ *  3. the `.rss` feed if both refuse (less detail, but rarely blocked).
+ *
+ * Once a source gets blocked it is skipped for a while, so we don't waste requests.
  */
-class RedditApi(
-    private val http: OkHttpClient,
-    private val prefs: Prefs,
-    private val builtInClientId: String,
-) {
-    private val tokenLock = Mutex()
-    private var token: String? = null
-    private var tokenClientId: String? = null
-    private var tokenExpiry = 0L
+class RedditApi(private val http: OkHttpClient) {
+    private val hosts = listOf("https://www.reddit.com", "https://old.reddit.com")
+    /** Per source (www, old, rss): time until which it's considered blocked. */
+    private val blockedUntil = LongArray(3)
 
-    private fun clientId(): String = prefs.redditClientId.ifBlank { builtInClientId }
+    private fun isBlocked(i: Int) = System.currentTimeMillis() < blockedUntil[i]
+    private fun markBlocked(i: Int) { blockedUntil[i] = System.currentTimeMillis() + BLOCK_BACKOFF_MS }
 
-    private suspend fun accessToken(): String? {
-        val id = clientId()
-        if (id.isBlank()) return null
-        return tokenLock.withLock {
-            val now = System.currentTimeMillis()
-            if (token != null && tokenClientId == id && now < tokenExpiry) return@withLock token
-            val body = FormBody.Builder()
-                .add("grant_type", "https://oauth.reddit.com/grants/installed_client")
-                .add("device_id", prefs.deviceId)
-                .build()
-            val auth = Base64.encodeToString("$id:".toByteArray(), Base64.NO_WRAP)
-            val req = Request.Builder()
-                .url("https://www.reddit.com/api/v1/access_token")
-                .header("Authorization", "Basic $auth")
-                .post(body)
-                .build()
-            val json = withContext(Dispatchers.IO) {
-                http.newCall(req).execute().use { r ->
-                    if (!r.isSuccessful) throw ApiException("Reddit login failed (${r.code}). Check the client id.")
-                    JSONObject(r.body!!.string())
+    private suspend fun fetchText(url: String): String = withContext(Dispatchers.IO) {
+        http.newCall(Request.Builder().url(url).build()).execute().use { r ->
+            when {
+                r.code == 429 -> throw BlockedException("Reddit rate limit hit — wait a minute and try again.")
+                r.code == 404 -> throw ApiException("Not found.")
+                r.code == 403 -> {
+                    val body = r.body?.string().orEmpty()
+                    // A private/quarantined subreddit answers with JSON; anything else is the anti-bot wall.
+                    if (body.contains("\"reason\"") && (body.contains("private") || body.contains("quarantined") || body.contains("banned")))
+                        throw ApiException("That subreddit is private, quarantined or banned.")
+                    throw BlockedException("Reddit is refusing requests right now (403).")
                 }
+                !r.isSuccessful -> throw BlockedException("Reddit error ${r.code}")
             }
-            token = json.getString("access_token")
-            tokenClientId = id
-            tokenExpiry = now + (json.optLong("expires_in", 3600) - 120) * 1000
-            token
+            r.body!!.string()
         }
     }
 
-    private suspend fun getJson(pathAndQuery: String): JSONObject {
-        val tok = accessToken()
-        val base = if (tok != null) "https://oauth.reddit.com" else "https://www.reddit.com"
-        // Public endpoints need ".json" on the path; OAuth ones don't care.
-        val path = pathAndQuery.substringBefore('?')
-        val query = pathAndQuery.substringAfter('?', "")
-        val url = buildString {
-            append(base).append(path)
-            if (tok == null) append(".json")
-            append("?raw_json=1")
-            if (query.isNotEmpty()) append('&').append(query)
-        }
-        val req = Request.Builder().url(url).apply {
-            if (tok != null) header("Authorization", "Bearer $tok")
-        }.build()
-        return withContext(Dispatchers.IO) {
-            http.newCall(req).execute().use { r ->
-                when {
-                    r.code == 429 -> throw ApiException("Reddit rate limit hit — wait a minute (adding a Reddit client id in Settings helps).")
-                    r.code == 403 -> throw ApiException("Reddit refused the request (403). The subreddit may be private or quarantined, or Reddit is blocking anonymous access — try adding a client id in Settings.")
-                    r.code == 404 -> throw ApiException("Not found.")
-                    !r.isSuccessful -> throw ApiException("Reddit error ${r.code}")
-                }
-                val text = r.body!!.string()
-                if (text.trimStart().startsWith("<")) throw ApiException("Reddit returned a web page instead of data (probably blocked). Try adding a client id in Settings.")
-                JSONObject(text)
+    /** GET a page's JSON, trying www then old.reddit. */
+    private suspend fun getJson(path: String, query: String): JSONObject {
+        var last: Exception = BlockedException("Reddit is refusing requests right now. Try again in a few minutes.")
+        val order = hosts.indices.sortedBy { if (isBlocked(it)) 1 else 0 }
+        for (i in order) {
+            try {
+                val text = fetchText("${hosts[i]}$path.json?raw_json=1&$query")
+                if (text.trimStart().startsWith("<")) throw BlockedException("Reddit returned a web page instead of data.")
+                return JSONObject(text)
+            } catch (e: BlockedException) {
+                markBlocked(i); last = e
+            } catch (e: org.json.JSONException) {
+                markBlocked(i); last = BlockedException("Reddit sent something unexpected.")
             }
         }
+        throw last
     }
 
     suspend fun fetchPosts(subredditPath: String, sort: SortMode, after: String?, includeNsfw: Boolean): Listing<MediaItem> {
@@ -99,28 +77,50 @@ class RedditApi(
             if (after != null) append("&after=").append(after)
             if (includeNsfw) append("&include_over_18=on")
         }
-        val json = getJson("/r/$subredditPath/${sort.path}?$q")
-        return withContext(Dispatchers.Default) {
-            val data = json.getJSONObject("data")
-            val children = data.optJSONArray("children") ?: JSONArray()
-            val out = ArrayList<MediaItem>(children.length())
-            for (i in 0 until children.length()) {
-                val post = children.getJSONObject(i).optJSONObject("data") ?: continue
-                runCatching { MediaParser.parse(post, out) }
+        val path = "/r/$subredditPath/${sort.path}"
+        // While both JSON hosts are known to be blocked, go straight to RSS.
+        if (!(isBlocked(0) && isBlocked(1))) {
+            try {
+                val json = getJson(path, q)
+                return withContext(Dispatchers.Default) {
+                    val data = json.getJSONObject("data")
+                    val children = data.optJSONArray("children") ?: JSONArray()
+                    val out = ArrayList<MediaItem>(children.length())
+                    for (i in 0 until children.length()) {
+                        val post = children.getJSONObject(i).optJSONObject("data") ?: continue
+                        runCatching { MediaParser.parse(post, out) }
+                    }
+                    Listing(out, data.optString("after").takeIf { it.isNotEmpty() && it != "null" })
+                }
+            } catch (e: BlockedException) {
+                // fall through to RSS
             }
-            Listing(out, data.optString("after").takeIf { it.isNotEmpty() && it != "null" })
         }
+        return try {
+            fetchRss(path, q)
+        } catch (e: BlockedException) {
+            markBlocked(2)
+            throw BlockedException("Reddit is refusing requests right now. Try again in a few minutes.")
+        }
+    }
+
+    private suspend fun fetchRss(path: String, query: String): Listing<MediaItem> {
+        val text = fetchText("https://www.reddit.com$path/.rss?$query")
+        if (!text.trimStart().let { it.startsWith("<?xml") || it.startsWith("<feed") }) {
+            throw BlockedException("Reddit returned a web page instead of a feed.")
+        }
+        return withContext(Dispatchers.Default) { RssParser.parse(text) }
     }
 
     suspend fun popularSubreddits(after: String?, includeNsfw: Boolean): Listing<SubredditInfo> {
         val q = "limit=100" + (if (after != null) "&after=$after" else "") + (if (includeNsfw) "&include_over_18=on" else "")
-        return parseSubs(getJson("/subreddits/popular?$q"), includeNsfw)
+        return parseSubs(getJson("/subreddits/popular", q), includeNsfw)
     }
 
     suspend fun searchSubreddits(query: String, after: String?, includeNsfw: Boolean): Listing<SubredditInfo> {
         val enc = URLEncoder.encode(query, "UTF-8")
         val q = "q=$enc&limit=100" + (if (after != null) "&after=$after" else "") + (if (includeNsfw) "&include_over_18=on" else "")
-        return parseSubs(getJson("/subreddits/search?$q"), includeNsfw)
+        return parseSubs(getJson("/subreddits/search", q), includeNsfw)
     }
 
     private suspend fun parseSubs(json: JSONObject, includeNsfw: Boolean) = withContext(Dispatchers.Default) {
@@ -136,6 +136,74 @@ class RedditApi(
             out.add(SubredditInfo(name, d.optString("title"), d.optLong("subscribers"), nsfw))
         }
         Listing(out, data.optString("after").takeIf { it.isNotEmpty() && it != "null" })
+    }
+
+    companion object {
+        private const val BLOCK_BACKOFF_MS = 10 * 60 * 1000L
+    }
+}
+
+/**
+ * Parses a subreddit's Atom/RSS feed. Each entry's HTML content has a "[link]" anchor
+ * pointing at the media and usually a thumbnail <img>. RSS has no NSFW flag or gallery
+ * details, so galleries are skipped and only redgifs links are treated as NSFW.
+ */
+object RssParser {
+    private val linkRe = Regex("""<a href="([^"]+)">\[link\]</a>""")
+    private val imgRe = Regex("<img src=\"([^\"]+)\"")
+
+    fun parse(xml: String): Listing<MediaItem> {
+        val out = ArrayList<MediaItem>()
+        var lastId: String? = null
+        val p = Xml.newPullParser()
+        p.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
+        p.setInput(xml.reader())
+        var inEntry = false
+        var id = ""; var title = ""; var author = ""; var sub = ""; var permalink = ""; var content = ""
+        var event = p.eventType
+        while (event != XmlPullParser.END_DOCUMENT) {
+            if (event == XmlPullParser.START_TAG) {
+                when (p.name) {
+                    "entry" -> { inEntry = true; id = ""; title = ""; author = ""; sub = ""; permalink = ""; content = "" }
+                    "id" -> if (inEntry) id = p.nextText()
+                    "title" -> if (inEntry) title = p.nextText()
+                    "name" -> if (inEntry) author = p.nextText().removePrefix("/u/")
+                    "category" -> if (inEntry) sub = p.getAttributeValue(null, "term").orEmpty()
+                    "link" -> if (inEntry) permalink = p.getAttributeValue(null, "href").orEmpty()
+                    "content" -> if (inEntry) content = p.nextText()
+                }
+            } else if (event == XmlPullParser.END_TAG && p.name == "entry") {
+                inEntry = false
+                if (id.startsWith("t3_")) {
+                    lastId = id
+                    runCatching { toItem(id.removePrefix("t3_"), title, author, sub, permalink, content)?.let(out::add) }
+                }
+            }
+            event = p.next()
+        }
+        return Listing(out, lastId)
+    }
+
+    private fun toItem(postId: String, title: String, author: String, sub: String, permalink: String, html: String): MediaItem? {
+        val link = linkRe.find(html)?.groupValues?.get(1)?.replace("&amp;", "&") ?: return null
+        val thumb = imgRe.find(html)?.groupValues?.get(1)?.replace("&amp;", "&").orEmpty()
+        val lower = link.lowercase().substringBefore('?')
+        val path = permalink.substringAfter("reddit.com", permalink)
+        fun item(kind: MediaKind, url: String, silent: Boolean = false, redgifsId: String? = null, nsfw: Boolean = false) =
+            MediaItem("${postId}_${if (redgifsId != null) "rg" else if (kind == MediaKind.VIDEO) "v" else "i"}",
+                postId, sub, title, author, path, kind, url, thumb, 0, 0, nsfw, silent, redgifsId)
+        return when {
+            lower.contains("v.redd.it/") -> {
+                val vid = link.substringAfter("v.redd.it/").substringBefore('/').substringBefore('?')
+                if (vid.isEmpty()) null else item(MediaKind.VIDEO, "https://v.redd.it/$vid/HLSPlaylist.m3u8")
+            }
+            lower.contains("redgifs.com") -> MediaParser.redgifsId(link)?.let { item(MediaKind.VIDEO, "", redgifsId = it, nsfw = true) }
+            lower.contains("imgur.com") && (lower.endsWith(".gifv") || lower.endsWith(".mp4")) ->
+                item(MediaKind.VIDEO, link.replace(".gifv", ".mp4").replace("http://", "https://"), silent = true)
+            lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png") || lower.endsWith(".webp") ->
+                item(MediaKind.IMAGE, link.replace("http://", "https://"))
+            else -> null // galleries, gifs, external sites: not enough info in RSS
+        }
     }
 }
 

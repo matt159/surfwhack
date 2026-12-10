@@ -16,8 +16,6 @@ jobs:
           java-version: 17
       - uses: gradle/actions/setup-gradle@v5
       - name: Build release APK
-        env:
-          REDDIT_CLIENT_ID: ${{ secrets.REDDIT_CLIENT_ID }}
         run: |
           chmod +x gradlew
           ./gradlew --no-daemon assembleRelease

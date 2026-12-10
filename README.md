@@ -32,7 +32,7 @@ through videos and images from Reddit — including **Redgifs** links — with t
 - **Show** — videos & images / videos only / images only
 - **View** — full screen or grid
 - **Sort** — hot / top today / top week / top all / new
-- Auto-advance (slideshow), start muted, NSFW, Reddit client id
+- Auto-advance (slideshow), start muted, NSFW
 
 Favourites and starred subreddits are stored on the device.
 
@@ -54,11 +54,17 @@ To build locally: `./gradlew assembleRelease` (needs the Android SDK, JDK 17).
 
 ## Reddit access
 
-Out of the box the app uses Reddit's anonymous JSON endpoints. Reddit rate-limits and
-sometimes blocks anonymous apps; if you see "blocked" / 403 / 429 messages, create an
-**installed app** at <https://www.reddit.com/prefs/apps> (any name, redirect uri
-`http://localhost`) and either type its client id in *Menu → Reddit client id*, or add it as
-a `REDDIT_CLIENT_ID` repository secret so CI bakes it into the APK.
+No API key, app registration or account is needed. The app reads Reddit the way a
+browser does:
+
+1. the `.json` version of normal pages on `www.reddit.com`,
+2. the same on `old.reddit.com` if www refuses,
+3. the subreddit's `.rss` feed if both refuse.
+
+When a source gets blocked it is skipped for 10 minutes. The RSS fallback has less detail:
+galleries and GIFs are skipped, and since RSS carries no NSFW flag, only Redgifs links
+are treated as NSFW while it's in use. Subreddit search needs one of the JSON sources;
+if both are blocked you can still type an exact subreddit name and open it directly.
 
 ## Redgifs
 

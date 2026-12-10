@@ -40,7 +40,7 @@ class App : Application(), ImageLoaderFactory {
                 )
             }
             .build()
-        reddit = RedditApi(http, prefs, BuildConfig.REDDIT_CLIENT_ID)
+        reddit = RedditApi(http)
         redgifs = RedgifsApi(http)
         feeds = FeedStore(reddit, prefs, appScope)
     }

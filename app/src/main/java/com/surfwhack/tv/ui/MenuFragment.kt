@@ -6,7 +6,6 @@ import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.fragment.app.Fragment
@@ -59,7 +58,6 @@ class MenuFragment : Fragment(), KeyHandler {
         }
 
         addSection("Other")
-        add({ "🔑  Reddit client id: ${if (prefs.redditClientId.isBlank()) "not set" else "set"}" }) { editClientId() }
         add({ "❔  Controls" }) { showHelp() }
 
         rows.firstOrNull()?.first?.let { v -> v.post { v.requestFocus() } }
@@ -104,26 +102,6 @@ class MenuFragment : Fragment(), KeyHandler {
     private fun refresh() {
         if (view == null) return
         rows.forEach { (tv, label) -> tv.text = label() }
-    }
-
-    private fun editClientId() {
-        val ctx = requireContext()
-        val v = LayoutInflater.from(ctx).inflate(R.layout.dialog_text, null)
-        v.findViewById<TextView>(R.id.dlgMsg).text =
-            "Optional. Reddit sometimes blocks anonymous apps. Create an \"installed app\" at reddit.com/prefs/apps " +
-                "(redirect uri: http://localhost) and enter its client id here for reliable access. Leave empty to use anonymous access."
-        val input = v.findViewById<EditText>(R.id.dlgInput)
-        input.setText(prefs.redditClientId)
-        AlertDialog.Builder(ctx, android.R.style.Theme_Material_Dialog_Alert)
-            .setTitle("Reddit client id")
-            .setView(v)
-            .setPositiveButton("Save") { _, _ ->
-                prefs.redditClientId = input.text.toString()
-                main.settingsChanged()
-                refresh()
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
     }
 
     private fun showHelp() {

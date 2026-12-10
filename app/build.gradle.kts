@@ -13,12 +13,6 @@ android {
         targetSdk = 34
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
         versionName = "1.0.${System.getenv("GITHUB_RUN_NUMBER") ?: "0"}"
-        // Optional: bake a Reddit "installed app" client id into the build
-        // (./gradlew assembleRelease -PredditClientId=xxxx). Can also be set in-app.
-        buildConfigField(
-            "String", "REDDIT_CLIENT_ID",
-            "\"${(project.findProperty("redditClientId") as String?) ?: System.getenv("REDDIT_CLIENT_ID") ?: ""}\""
-        )
     }
 
     signingConfigs {
@@ -47,10 +41,6 @@ android {
     lint {
         checkReleaseBuilds = false
         abortOnError = false
-    }
-
-    buildFeatures {
-        buildConfig = true
     }
 
     compileOptions {

@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.SharedPreferences
 import org.json.JSONArray
 import java.io.File
-import java.util.UUID
 
 /** Settings, starred subreddits and favourite media. Everything is local to the device. */
 class Prefs(context: Context) {
@@ -40,15 +39,6 @@ class Prefs(context: Context) {
     var muted: Boolean
         get() = sp.getBoolean("muted", false)
         set(v) = sp.edit().putBoolean("muted", v).apply()
-
-    var redditClientId: String
-        get() = sp.getString("redditClientId", "") ?: ""
-        set(v) = sp.edit().putString("redditClientId", v.trim()).apply()
-
-    val deviceId: String
-        get() = sp.getString("deviceId", null) ?: UUID.randomUUID().toString().also {
-            sp.edit().putString("deviceId", it).apply()
-        }
 
     // ---- starred subreddits ---------------------------------------------------------------
 
