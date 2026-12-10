@@ -64,6 +64,11 @@ If you forget it, clear the app's data in Fire TV settings (this also clears fav
 
 ## Install on a Fire TV Stick
 
+The latest build of `main` is always at [`apk/SurfWhack.apk`](apk/SurfWhack.apk), committed
+automatically after each build. For the Fire TV *Downloader* app, use
+`https://raw.githubusercontent.com/matt159/surfwhack/main/apk/SurfWhack.apk`. This only
+works while the repository is **public**, because Downloader can't log in to GitHub.
+
 1. Every push builds an APK with GitHub Actions. Open the repo's **Actions** tab, pick
    the latest *Build APK* run and download the `SurfWhack-apk` artifact. It's a zip
    containing `SurfWhack.apk`.

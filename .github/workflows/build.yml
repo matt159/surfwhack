@@ -5,6 +5,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -24,3 +27,22 @@ jobs:
         with:
           name: SurfWhack-apk
           path: SurfWhack.apk
+
+      # On main, also commit the APK into the repo at apk/SurfWhack.apk so it has a fixed
+      # download URL (for the Fire TV "Downloader" app). "[skip ci]" stops this commit
+      # from triggering another build.
+      - name: Commit APK to main
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          mkdir -p apk
+          cp SurfWhack.apk apk/SurfWhack.apk
+          git config user.name "github-actions[bot]"
+          git config user.email "41898499+github-actions[bot]@users.noreply.github.com"
+          git add apk/SurfWhack.apk
+          if git diff --cached --quiet; then echo "APK unchanged"; exit 0; fi
+          git commit -m "Update APK (build ${GITHUB_RUN_NUMBER}) [skip ci]"
+          for i in 1 2 3; do
+            git pull --rebase origin main && git push origin HEAD:main && exit 0
+            sleep 5
+          done
+          exit 1
