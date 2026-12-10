@@ -269,7 +269,7 @@ class ViewerFragment : Fragment(), KeyHandler, Feed.Listener {
         }
         handler.removeCallbacks(autoAdvanceRunnable)
         if (auto && current()?.kind == MediaKind.IMAGE && actions.visibility != View.VISIBLE) {
-            handler.postDelayed(autoAdvanceRunnable, IMAGE_SECONDS * 1000L)
+            handler.postDelayed(autoAdvanceRunnable, app.prefs.imageSeconds * 1000L)
         }
     }
 
@@ -360,7 +360,7 @@ class ViewerFragment : Fragment(), KeyHandler, Feed.Listener {
                         onError = { _, _ -> spinner.visibility = View.GONE; showMessage("Couldn't load this image.\n▼ for next") },
                     )
                 }
-                if (app.prefs.autoAdvance) handler.postDelayed(autoAdvanceRunnable, IMAGE_SECONDS * 1000L)
+                if (app.prefs.autoAdvance) handler.postDelayed(autoAdvanceRunnable, app.prefs.imageSeconds * 1000L)
             }
             MediaKind.VIDEO -> {
                 showThumb(item)
@@ -585,7 +585,6 @@ class ViewerFragment : Fragment(), KeyHandler, Feed.Listener {
         private const val ARG_ROOT = "root"
         private const val SCREEN_W = 1920
         private const val SCREEN_H = 1080
-        private const val IMAGE_SECONDS = 7
 
         fun create(source: FeedSource, root: Boolean) = ViewerFragment().apply {
             arguments = bundleOf(ARG_SOURCE to source.id, ARG_ROOT to root)

@@ -58,6 +58,10 @@ class MenuFragment : Fragment(), KeyHandler {
         add({ "⛶  Fill screen: ${onOff(prefs.fillScreen)}" }) { prefs.fillScreen = !prefs.fillScreen }
         add({ "📺  Quality: ${if (prefs.preferHd) "HD" else "SD (faster)"}" }) { prefs.preferHd = !prefs.preferHd }
         add({ "⏭  Auto-scroll: ${onOff(prefs.autoAdvance)}" }) { prefs.autoAdvance = !prefs.autoAdvance }
+        add({ "🖼  Image time (auto-scroll): ${prefs.imageSeconds}s" }) {
+            val i = IMAGE_TIMES.indexOf(prefs.imageSeconds)
+            prefs.imageSeconds = IMAGE_TIMES[(i + 1) % IMAGE_TIMES.size]
+        }
         add({ "🔇  Start muted: ${onOff(prefs.muted)}" }) { prefs.muted = !prefs.muted }
 
         addSection("Other")
@@ -147,6 +151,11 @@ class MenuFragment : Fragment(), KeyHandler {
             )
             .setPositiveButton("OK", null)
             .show()
+    }
+
+    private companion object {
+        /** Choices for how long images show before auto-scroll moves on, in seconds. */
+        val IMAGE_TIMES = listOf(3, 5, 7, 10, 15, 20, 30, 60)
     }
 
     override fun onKey(event: KeyEvent): Boolean {

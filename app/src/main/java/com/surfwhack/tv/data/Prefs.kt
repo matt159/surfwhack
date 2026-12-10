@@ -43,6 +43,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("autoAdvance", false)
         set(v) = sp.edit().putBoolean("autoAdvance", v).apply()
 
+    /** How long an image stays on screen before auto-scroll moves on. */
+    var imageSeconds: Int
+        get() = sp.getInt("imageSeconds", 7)
+        set(v) = sp.edit().putInt("imageSeconds", v).apply()
+
     var muted: Boolean
         get() = sp.getBoolean("muted", false)
         set(v) = sp.edit().putBoolean("muted", v).apply()

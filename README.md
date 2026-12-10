@@ -35,7 +35,8 @@ OK opens one. Press ▶ to reach the ☆ button and OK to follow it (⏯ or ☰ 
 - **Sort**: trending / top week / top month / top all time / newest
 - **Fill screen**: zoom to fill the TV (crops portrait clips) instead of black bars
 - **Quality**: HD or SD
-- **Auto-scroll**: when a clip ends, move to the next one (images move on after 7 s).
+- **Auto-scroll**: when a clip ends, move to the next one. Images move on after the
+  **Image time** (3–60 s, default 7 s).
   Off = clips loop. Also on the OK action bar.
 - Start muted
 - **Passcode**: set a 4–8 digit code. When one is set, the app asks for it every time it's
