@@ -11,7 +11,6 @@ import androidx.fragment.app.FragmentActivity
 import androidx.fragment.app.FragmentManager
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -45,6 +44,12 @@ class MainActivity : FragmentActivity() {
     private var locked = false
     /** Ask for the passcode on the next onStart (app opened, or brought back from the background). */
     private var lockOnStart = true
+    /** Quick hide / sleep timer: black screen, nothing playing. */
+    private var blanked = false
+
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var lastInteraction = android.os.SystemClock.elapsedRealtime()
+    private var sleepAt = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -53,7 +58,24 @@ class MainActivity : FragmentActivity() {
         setContentView(R.layout.activity_main)
         toastView = findViewById(R.id.toast)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        if (savedInstanceState == null) showHome()
+        if (savedInstanceState == null) {
+            showHome()
+            resumeLastSession()
+        }
+    }
+
+    /** "Pick up where you left off": reopen the last feed with the last clip first. */
+    private fun resumeLastSession() {
+        val prefs = app.prefs
+        if (!prefs.resume) return
+        val last = app.history.last ?: return
+        val source = prefs.lastSourceId?.let { FeedSource.fromId(it) } ?: FeedSource.Explore
+        if (source == FeedSource.Explore) {
+            app.feeds.get(FeedSource.Explore).pin(last)
+        } else {
+            openFeed(source)
+            app.feeds.get(source).pin(last)
+        }
     }
 
     override fun onStart() {
@@ -64,6 +86,82 @@ class MainActivity : FragmentActivity() {
         if (!locked) ensurePlayer()
         super.onStart()
         if (locked) showLock()
+        lastInteraction = android.os.SystemClock.elapsedRealtime()
+        handler.post(idleCheck)
+    }
+
+    // ---- auto-lock, sleep timer, quick hide ---------------------------------------------------
+
+    private val idleCheck = object : Runnable {
+        override fun run() {
+            val prefs = app.prefs
+            val idleMs = android.os.SystemClock.elapsedRealtime() - lastInteraction
+            if (!locked && prefs.hasPasscode && prefs.autoLockMinutes > 0 && idleMs > prefs.autoLockMinutes * 60_000L) {
+                lockNow()
+            }
+            handler.postDelayed(this, 20_000)
+        }
+    }
+
+    private val sleepRunnable = Runnable {
+        sleepAt = 0
+        if (app.prefs.hasPasscode) lockNow() else showBlank("Sleep timer finished.\nPress OK to keep watching.")
+    }
+
+    /** Minutes left on the sleep timer, or 0 when it's off. */
+    val sleepMinutesLeft: Int
+        get() = if (sleepAt == 0L) 0 else ((sleepAt - android.os.SystemClock.elapsedRealtime()) / 60_000L + 1).toInt().coerceAtLeast(1)
+
+    fun setSleepTimer(minutes: Int) {
+        handler.removeCallbacks(sleepRunnable)
+        sleepAt = 0
+        if (minutes > 0) {
+            sleepAt = android.os.SystemClock.elapsedRealtime() + minutes * 60_000L
+            handler.postDelayed(sleepRunnable, minutes * 60_000L)
+        }
+    }
+
+    /** Hold ⏯: stop everything and hide the screen; with a passcode, lock. */
+    fun quickHide() {
+        if (app.prefs.hasPasscode) lockNow() else showBlank("Press OK to continue")
+    }
+
+    private fun lockNow() {
+        if (locked) return
+        locked = true
+        hideBlankViews()
+        stopPlayback()
+        showLock()
+    }
+
+    private fun showBlank(text: String) {
+        blanked = true
+        findViewById<TextView>(R.id.blank).apply { this.text = text; visibility = View.VISIBLE }
+        findViewById<View>(R.id.content).visibility = View.INVISIBLE
+        findViewById<View>(R.id.overlay).visibility = View.INVISIBLE
+        stopPlayback()
+    }
+
+    private fun hideBlankViews() {
+        blanked = false
+        findViewById<View>(R.id.blank).visibility = View.GONE
+    }
+
+    private fun unblank() {
+        hideBlankViews()
+        findViewById<View>(R.id.content).visibility = View.VISIBLE
+        findViewById<View>(R.id.overlay).visibility = View.VISIBLE
+        ensurePlayer()
+        val top = fm.findFragmentById(R.id.overlay) ?: fm.findFragmentById(R.id.content)
+        (top as? KeyHandler)?.restoreFocus()
+    }
+
+    /** Release the player (viewers see null and stop) and any preloading. */
+    private fun stopPlayback() {
+        app.preloader.cancel()
+        player?.release()
+        player = null
+        playerListeners.toList().forEach { it(null) }
     }
 
     private fun ensurePlayer() {
@@ -114,9 +212,14 @@ class MainActivity : FragmentActivity() {
         super.onStop()
         // Coming back to the app later counts as opening it again.
         if (!isChangingConfigurations) lockOnStart = true
-        player?.release()
-        player = null
-        playerListeners.toList().forEach { it(null) }
+        handler.removeCallbacks(idleCheck)
+        // Leaving the app ends a quick hide; the passcode (if any) guards the way back in.
+        if (blanked && !isChangingConfigurations) {
+            hideBlankViews()
+            findViewById<View>(R.id.content).visibility = View.VISIBLE
+            findViewById<View>(R.id.overlay).visibility = View.VISIBLE
+        }
+        stopPlayback()
     }
 
     fun observePlayer(l: (ExoPlayer?) -> Unit) { playerListeners.add(l); l(player) }
@@ -124,7 +227,7 @@ class MainActivity : FragmentActivity() {
 
     @OptIn(UnstableApi::class)
     private fun buildPlayer(): ExoPlayer {
-        val dataSource = OkHttpDataSource.Factory(app.http)
+        val dataSource = app.mediaDataSource
         val loadControl = DefaultLoadControl.Builder()
             // Start quickly, keep buffers small: these are short clips on a low-RAM device.
             .setBufferDurationsMs(8_000, 30_000, 700, 1_500)
@@ -165,7 +268,11 @@ class MainActivity : FragmentActivity() {
     }
 
     /** Open a feed in whichever view mode the user prefers. */
-    fun openFeed(source: FeedSource) = push(feedFragment(source, root = false, viewer = !app.prefs.gridView))
+    fun openFeed(source: FeedSource) {
+        // Favourites / History are local lists that change while browsing: reload them.
+        if (source.isLocal) app.feeds.reset(source)
+        push(feedFragment(source, root = false, viewer = !app.prefs.gridView))
+    }
 
     /** Open a feed full-screen at [index] (e.g. from the grid). */
     fun openViewer(source: FeedSource, index: Int) {
@@ -179,6 +286,8 @@ class MainActivity : FragmentActivity() {
     }
 
     fun openBrowse() = push(BrowseFragment())
+
+    fun openBackup() = push(BackupFragment())
 
     fun goBack() {
         if (fm.backStackEntryCount > 0) fm.popBackStack() else showHome()
@@ -226,7 +335,28 @@ class MainActivity : FragmentActivity() {
 
     // ---- keys -------------------------------------------------------------------------------
 
+    private var swallowPlayPauseUp = false
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        lastInteraction = android.os.SystemClock.elapsedRealtime()
+        // Hold ⏯ anywhere = quick hide.
+        if (event.keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE && !locked && !blanked) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == QUICK_HIDE_REPEATS) {
+                swallowPlayPauseUp = true
+                quickHide()
+                return true
+            }
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount > 0) return true
+            if (event.action == KeyEvent.ACTION_UP && swallowPlayPauseUp) { swallowPlayPauseUp = false; return true }
+        }
+        if (blanked) {
+            val ok = event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER ||
+                event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER || event.keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+            if (event.action == KeyEvent.ACTION_UP) {
+                if (ok) unblank() else if (event.keyCode == KeyEvent.KEYCODE_BACK) finish()
+            }
+            return true
+        }
         val top = fm.findFragmentById(R.id.lock) ?: fm.findFragmentById(R.id.overlay) ?: fm.findFragmentById(R.id.content)
         if (top is KeyHandler && top.isResumed && top.onKey(event)) return true
         if (locked) return super.dispatchKeyEvent(event) // keypad focus navigation only
@@ -257,5 +387,7 @@ class MainActivity : FragmentActivity() {
     companion object {
         private const val MENU_TAG = "menu"
         private const val STATE_LOCKED = "locked"
+        /** Key-repeat count for "hold ⏯" (roughly a second). */
+        private const val QUICK_HIDE_REPEATS = 8
     }
 }

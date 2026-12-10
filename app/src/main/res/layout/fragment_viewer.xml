@@ -102,6 +102,7 @@
             <TextView android:id="@+id/actStar" style="@style/TvButton" android:layout_marginStart="12dp" android:text="☆ Follow" />
             <TextView android:id="@+id/actSub" style="@style/TvButton" android:layout_marginStart="12dp" android:text="More from" />
             <TextView android:id="@+id/actNiches" style="@style/TvButton" android:layout_marginStart="12dp" android:text="# Niches…" />
+            <TextView android:id="@+id/actHide" style="@style/TvButton" android:layout_marginStart="12dp" android:text="🚫 Not interested…" />
             <TextView android:id="@+id/actGrid" style="@style/TvButton" android:layout_marginStart="12dp" android:text="▦ Grid view" />
             <TextView android:id="@+id/actMute" style="@style/TvButton" android:layout_marginStart="12dp" android:text="🔇 Mute" />
             <TextView android:id="@+id/actAuto" style="@style/TvButton" android:layout_marginStart="12dp" android:text="⏭ Auto-scroll" />

@@ -28,6 +28,7 @@ import coil.memory.MemoryCache
 import coil.request.Disposable
 import coil.request.ImageRequest
 import com.surfwhack.tv.R
+import com.surfwhack.tv.data.BlockRule
 import com.surfwhack.tv.data.Feed
 import com.surfwhack.tv.data.FeedSource
 import com.surfwhack.tv.data.Followable
@@ -88,6 +89,8 @@ class ViewerFragment : Fragment(), KeyHandler, Feed.Listener {
     private val playerListener = object : Player.Listener {
         override fun onPlaybackStateChanged(state: Int) {
             spinner.visibility = if (state == Player.STATE_BUFFERING) View.VISIBLE else View.GONE
+            // Current clip is playing: use the spare bandwidth to fetch the start of the next ones.
+            if (state == Player.STATE_READY) preloadUpcoming()
             if (state == Player.STATE_ENDED && app.prefs.autoAdvance) autoNext()
         }
 
@@ -132,6 +135,7 @@ class ViewerFragment : Fragment(), KeyHandler, Feed.Listener {
         actSub.setOnClickListener { hideActions(); openCreator() }
         actNiches = view.findViewById(R.id.actNiches)
         actNiches.setOnClickListener { showNiches() }
+        view.findViewById<View>(R.id.actHide).setOnClickListener { notInterested() }
         actGrid.setOnClickListener { hideActions(); main.toggleViewMode() }
         actMute.setOnClickListener { toggleMute() }
         actAuto.setOnClickListener {
@@ -349,6 +353,10 @@ class ViewerFragment : Fragment(), KeyHandler, Feed.Listener {
         if (view == null) return
         stopMedia()
         applyScaling()
+        app.preloader.cancel() // don't compete with the clip we're about to play
+        preloadedFor = null
+        app.history.markWatched(item)
+        if (source != FeedSource.History) app.prefs.lastSourceId = source.id
         when (item.kind) {
             MediaKind.IMAGE -> {
                 spinner.visibility = View.VISIBLE
@@ -361,6 +369,7 @@ class ViewerFragment : Fragment(), KeyHandler, Feed.Listener {
                     )
                 }
                 if (app.prefs.autoAdvance) handler.postDelayed(autoAdvanceRunnable, app.prefs.imageSeconds * 1000L)
+                preloadUpcoming()
             }
             MediaKind.VIDEO -> {
                 showThumb(item)
@@ -368,6 +377,47 @@ class ViewerFragment : Fragment(), KeyHandler, Feed.Listener {
             }
         }
         prefetchAround(feed.position)
+    }
+
+    private var preloadedFor: String? = null
+
+    /** Start downloading the first seconds of the next two videos (once per shown item). */
+    private fun preloadUpcoming() {
+        val key = current()?.key ?: return
+        if (preloadedFor == key) return
+        preloadedFor = key
+        val hd = app.prefs.preferHd
+        val urls = feed.items.drop(feed.position + 1).asSequence()
+            .filter { it.kind == MediaKind.VIDEO }
+            .take(2)
+            .map { if (hd) it.hdUrl else it.sdUrl }
+            .toList()
+        app.preloader.preload(urls)
+    }
+
+    /** "Not interested": hide this creator, a niche or a tag everywhere. */
+    private fun notInterested() {
+        val item = current() ?: return
+        val rules = buildList {
+            if (item.creator.isNotEmpty()) add(BlockRule(BlockRule.Type.CREATOR, item.creator))
+            item.niches.forEach { add(BlockRule(BlockRule.Type.NICHE, it)) }
+            item.tags.take(10).forEach { add(BlockRule(BlockRule.Type.TAG, it)) }
+        }
+        if (rules.isEmpty()) return
+        AlertDialog.Builder(requireContext(), android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle("Hide everything from…")
+            .setItems(rules.map { "🚫  " + it.display }.toTypedArray()) { _, which ->
+                val rule = rules[which]
+                app.prefs.addBlock(rule)
+                main.toast("Hidden: ${rule.display}  (Menu → Hidden to undo)")
+                hideActions()
+                // Never leave a hidden creator followed.
+                if (rule.type == BlockRule.Type.CREATOR && app.prefs.isFollowed(creatorOf(item))) app.prefs.toggleFollow(creatorOf(item))
+                // Drops matching clips from every loaded feed; this screen then shows the next one.
+                app.feeds.removeEverywhere(rule::matches)
+                if (source.isLocal) move(+1)
+            }
+            .show()
     }
 
     @OptIn(UnstableApi::class)

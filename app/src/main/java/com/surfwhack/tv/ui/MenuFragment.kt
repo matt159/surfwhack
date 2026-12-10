@@ -6,10 +6,12 @@ import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.fragment.app.Fragment
 import com.surfwhack.tv.R
+import com.surfwhack.tv.data.BlockRule
 import com.surfwhack.tv.data.FeedSource
 import com.surfwhack.tv.data.MediaFilter
 import com.surfwhack.tv.data.SortMode
@@ -38,12 +40,22 @@ class MenuFragment : Fragment(), KeyHandler {
         add({ "🏠  Explore" }) { main.closeMenu(); main.showHome() }
         add({ "#  Niches & creators" }) { main.openBrowse() }
         add({ "♥  Favourites (${prefs.favourites.size})" }) { main.openFeed(FeedSource.Favourites) }
+        add({ "🕘  History" }) { main.openFeed(FeedSource.History) }
 
         addSection("Explore page")
         add({ "★  Following only: ${onOff(prefs.followingOnly)} (${prefs.followed.size})" }) {
             prefs.followingOnly = !prefs.followingOnly
             main.app.feeds.reset(FeedSource.Explore)
         }
+        add({ "👁  Hide clips I've seen: ${onOff(prefs.hideSeen)}" }) {
+            prefs.hideSeen = !prefs.hideSeen
+            main.app.feeds.reset(FeedSource.Explore)
+        }
+        add({ "🔀  Shuffle (Favourites, Following): ${onOff(prefs.shuffle)}" }) {
+            prefs.shuffle = !prefs.shuffle
+            main.settingsChanged()
+        }
+        add({ "🚫  Hidden (${prefs.blocked.size})" }) { manageHidden() }
 
         addSection("Display")
         add({ "🎞  Show: ${prefs.mediaFilter.label}" }) {
@@ -64,8 +76,31 @@ class MenuFragment : Fragment(), KeyHandler {
         }
         add({ "🔇  Start muted: ${onOff(prefs.muted)}" }) { prefs.muted = !prefs.muted }
 
-        addSection("Other")
+        addSection("Privacy & timers")
         add({ "🔒  Passcode: ${if (prefs.hasPasscode) "On" else "Off"}" }) { passcodeSettings() }
+        add({ "⏲  Auto-lock when idle: ${if (prefs.autoLockMinutes == 0) "Off" else "${prefs.autoLockMinutes} min"}" }) {
+            if (!prefs.hasPasscode) {
+                main.toast("Set a passcode first")
+            } else {
+                val i = AUTO_LOCK.indexOf(prefs.autoLockMinutes)
+                prefs.autoLockMinutes = AUTO_LOCK[(i + 1) % AUTO_LOCK.size]
+            }
+        }
+        add({ "😴  Sleep timer: ${main.sleepMinutesLeft.let { if (it == 0) "Off" else "$it min left" }}" }) {
+            val left = main.sleepMinutesLeft
+            // Next choice above what's left; after the longest, off.
+            main.setSleepTimer(SLEEP.firstOrNull { it > left } ?: 0)
+        }
+        add({ "🙈  Quick hide: hold ⏯ anywhere" }) { main.quickHide() }
+
+        addSection("Other")
+        add({ "↩  Pick up where I left off: ${onOff(prefs.resume)}" }) { prefs.resume = !prefs.resume }
+        add({ "💾  Backup & restore" }) { main.openBackup() }
+        add({ "🧹  Clear watch history" }) {
+            main.app.history.clear()
+            main.app.feeds.reset(FeedSource.Explore)
+            main.toast("History cleared")
+        }
         add({ "❔  Controls" }) { showHelp() }
 
         rows.firstOrNull()?.first?.let { v -> v.post { v.requestFocus() } }
@@ -138,6 +173,7 @@ class MenuFragment : Fragment(), KeyHandler {
                   OK      actions: favourite, follow, niches, grid, auto-scroll…
                   Hold OK quick favourite
                   ⏯ ⏪ ⏩   pause / seek ±10s
+                  Hold ⏯  quick hide (locks if a passcode is set)
                   ☰       this menu
 
                 Grid view
@@ -153,9 +189,55 @@ class MenuFragment : Fragment(), KeyHandler {
             .show()
     }
 
+    /** The hidden list: pick an entry to un-hide it, or add a tag to hide. */
+    private fun manageHidden() {
+        val rules = prefs.blocked
+        val labels = listOf("➕  Hide a tag…") + rules.map { "✖  " + it.display }
+        AlertDialog.Builder(requireContext(), android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle(if (rules.isEmpty()) "Nothing hidden yet" else "Hidden — choose one to show it again")
+            .setItems(labels.toTypedArray()) { _, which ->
+                if (which == 0) addHiddenTag() else {
+                    val rule = rules[which - 1]
+                    prefs.removeBlock(rule)
+                    main.toast("Showing ${rule.display} again")
+                    main.settingsChanged()
+                    refresh()
+                }
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun addHiddenTag() {
+        val ctx = requireContext()
+        val input = EditText(ctx).apply {
+            hint = "e.g. Feet"
+            isSingleLine = true
+            setTextColor(ctx.getColorCompat(R.color.text))
+            setHintTextColor(ctx.getColorCompat(R.color.text_dim))
+        }
+        AlertDialog.Builder(ctx, android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle("Hide clips with this tag")
+            .setView(input)
+            .setPositiveButton("Hide") { _, _ ->
+                val tag = input.text.toString().trim()
+                if (tag.isNotEmpty()) {
+                    val rule = BlockRule(BlockRule.Type.TAG, tag)
+                    prefs.addBlock(rule)
+                    main.app.feeds.removeEverywhere(rule::matches)
+                    main.toast("Hidden: ${rule.display}")
+                    refresh()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     private companion object {
         /** Choices for how long images show before auto-scroll moves on, in seconds. */
         val IMAGE_TIMES = listOf(3, 5, 7, 10, 15, 20, 30, 60)
+        val AUTO_LOCK = listOf(0, 5, 15, 30, 60)
+        val SLEEP = listOf(15, 30, 60, 90, 120)
     }
 
     override fun onKey(event: KeyEvent): Boolean {

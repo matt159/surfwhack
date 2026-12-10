@@ -52,6 +52,60 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("muted", false)
         set(v) = sp.edit().putBoolean("muted", v).apply()
 
+    /** Skip clips already watched (not applied to Favourites / History). */
+    var hideSeen: Boolean
+        get() = sp.getBoolean("hideSeen", true)
+        set(v) = sp.edit().putBoolean("hideSeen", v).apply()
+
+    /** Random order for Favourites and the following-only Explore page. */
+    var shuffle: Boolean
+        get() = sp.getBoolean("shuffle", false)
+        set(v) = sp.edit().putBoolean("shuffle", v).apply()
+
+    /** Re-open on the feed and clip you were last watching. */
+    var resume: Boolean
+        get() = sp.getBoolean("resume", true)
+        set(v) = sp.edit().putBoolean("resume", v).apply()
+
+    /** Minutes without a button press before the app locks itself (0 = never). Needs a passcode. */
+    var autoLockMinutes: Int
+        get() = sp.getInt("autoLockMinutes", 0)
+        set(v) = sp.edit().putInt("autoLockMinutes", v).apply()
+
+    /** Feed the user was last watching (for "pick up where you left off"). */
+    var lastSourceId: String?
+        get() = sp.getString("lastSource", null)
+        set(v) = sp.edit().putString("lastSource", v).apply()
+
+    // ---- not interested ---------------------------------------------------------------------
+
+    private var blockCache: MutableList<BlockRule>? = null
+
+    val blocked: List<BlockRule>
+        get() = blockList().toList()
+
+    private fun blockList(): MutableList<BlockRule> = blockCache ?: run {
+        val arr = runCatching { JSONArray(sp.getString("blocked", "[]")) }.getOrDefault(JSONArray())
+        val list = mutableListOf<BlockRule>()
+        for (i in 0 until arr.length()) runCatching { list.add(BlockRule.fromJson(arr.getJSONObject(i))) }
+        list.also { blockCache = it }
+    }
+
+    fun isBlocked(m: MediaItem) = blockList().any { it.matches(m) }
+
+    fun addBlock(rule: BlockRule) {
+        val list = blockList()
+        if (list.none { it.key == rule.key }) { list.add(rule); saveBlocks() }
+    }
+
+    fun removeBlock(rule: BlockRule) {
+        if (blockList().removeAll { it.key == rule.key }) saveBlocks()
+    }
+
+    private fun saveBlocks() {
+        sp.edit().putString("blocked", JSONArray().apply { blockList().forEach { put(it.toJson()) } }.toString()).apply()
+    }
+
     // ---- passcode -------------------------------------------------------------------------
     // Only a salted SHA-256 of the passcode is stored, never the digits themselves.
 
@@ -131,6 +185,17 @@ class Prefs(context: Context) {
         list.also { favCache = it }
     }
 
+    /** Adds favourites that aren't there yet (backup restore). Returns how many were new. */
+    fun addFavourites(items: List<MediaItem>): Int {
+        val list = favList()
+        val have = list.mapTo(HashSet()) { it.key }
+        val fresh = items.filter { have.add(it.key) }
+        if (fresh.isEmpty()) return 0
+        list.addAll(fresh)
+        saveFavourites()
+        return fresh.size
+    }
+
     fun isFavourite(item: MediaItem) = favList().any { it.key == item.key }
 
     /** Toggles a favourite; newest favourites go first. Returns the new state. */
@@ -138,12 +203,16 @@ class Prefs(context: Context) {
         val list = favList()
         val idx = list.indexOfFirst { it.key == item.key }
         val now = if (idx >= 0) { list.removeAt(idx); false } else { list.add(0, item); true }
-        val json = JSONArray().apply { list.forEach { put(it.toJson()) } }.toString()
+        saveFavourites()
+        return now
+    }
+
+    private fun saveFavourites() {
+        val json = JSONArray().apply { favList().forEach { put(it.toJson()) } }.toString()
         runCatching {
             val tmp = File(favFile.parentFile, favFile.name + ".tmp")
             tmp.writeText(json)
             tmp.renameTo(favFile)
         }
-        return now
     }
 }

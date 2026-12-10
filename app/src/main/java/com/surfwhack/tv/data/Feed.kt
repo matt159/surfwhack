@@ -19,6 +19,7 @@ class Feed(
     val source: FeedSource,
     private val api: RedgifsApi,
     private val prefs: Prefs,
+    private val history: History,
     private val scope: CoroutineScope,
 ) {
     fun interface Listener { fun onFeedChanged(feed: Feed) }
@@ -30,6 +31,8 @@ class Feed(
     val items = ArrayList<MediaItem>()
     private val seen = HashSet<String>()
     var position = 0
+    /** Bumped whenever items are removed or inserted anywhere but the end. */
+    var structureVersion = 0; private set
     var endReached = false; private set
     var error: String? = null; private set
     val isLoading get() = job?.isActive == true
@@ -59,7 +62,7 @@ class Feed(
     private fun buildStreams(): List<Stream>? {
         val sort = prefs.sort
         return when (val s = source) {
-            FeedSource.Favourites -> null
+            FeedSource.Favourites, FeedSource.History -> null
             FeedSource.Explore -> if (prefs.followingOnly) {
                 val followed = prefs.followed
                 if (followed.isEmpty()) return emptyList()
@@ -94,11 +97,19 @@ class Feed(
     /** Load another page unless one is already loading. */
     fun loadMore() {
         if (isLoading || endReached) return
-        if (source == FeedSource.Favourites) {
+        if (source.isLocal) {
             items.clear(); seen.clear()
-            prefs.favourites.filter(::accept).forEach { if (seen.add(it.key)) items.add(it) }
+            var list = if (source == FeedSource.Favourites) prefs.favourites else history.items
+            if (source == FeedSource.Favourites && prefs.shuffle) list = list.shuffled()
+            list.filter(::accept).forEach { if (seen.add(it.key)) items.add(it) }
+            pinned?.let { p -> items.indexOfFirst { it.key == p.key }.takeIf { it >= 0 }?.let { position = it } }
+            pinned = null
             endReached = true
-            error = if (items.isEmpty()) "No favourites yet. Press OK on any clip and choose ♥ Favourite." else null
+            error = when {
+                items.isNotEmpty() -> null
+                source == FeedSource.Favourites -> "No favourites yet. Press OK on any clip and choose ♥ Favourite."
+                else -> "Nothing watched yet."
+            }
             notifyChanged()
             return
         }
@@ -142,10 +153,14 @@ class Feed(
                     // Interleave the pages so no single source dominates a stretch of the feed.
                     val lists = pages.map { it?.items.orEmpty() }
                     val longest = lists.maxOfOrNull { it.size } ?: 0
+                    val batch = ArrayList<MediaItem>()
                     for (i in 0 until longest) for (l in lists) {
                         val m = l.getOrNull(i) ?: continue
-                        if (accept(m) && seen.add(m.key)) { items.add(m); added++ }
+                        if (accept(m) && seen.add(m.key)) batch.add(m)
                     }
+                    if (prefs.shuffle && source == FeedSource.Explore && prefs.followingOnly) batch.shuffle()
+                    items.addAll(batch)
+                    added += batch.size
                     if (added > 0) notifyChanged()
                 }
                 if (all.none { it.nextPage != null }) endReached = true
@@ -162,10 +177,50 @@ class Feed(
         notifyChanged()
     }
 
-    private fun accept(m: MediaItem): Boolean = when (prefs.mediaFilter) {
-        MediaFilter.ALL -> true
-        MediaFilter.VIDEOS -> m.kind == MediaKind.VIDEO
-        MediaFilter.IMAGES -> m.kind == MediaKind.IMAGE
+    private fun accept(m: MediaItem): Boolean {
+        val typeOk = when (prefs.mediaFilter) {
+            MediaFilter.ALL -> true
+            MediaFilter.VIDEOS -> m.kind == MediaKind.VIDEO
+            MediaFilter.IMAGES -> m.kind == MediaKind.IMAGE
+        }
+        if (!typeOk) return false
+        // Your own lists are shown as they are; browsing feeds respect "not interested".
+        if (source.isLocal) return true
+        if (prefs.isBlocked(m)) return false
+        // The pinned resume clip is allowed back even though it was seen.
+        if (source == FeedSource.Explore && prefs.hideSeen && history.isSeen(m.id) && m.key != pinnedKey) return false
+        return true
+    }
+
+    /** Resume: show [item] first (remote feeds) or start at it (local lists). */
+    private var pinned: MediaItem? = null
+    private var pinnedKey: String? = null
+
+    fun pin(item: MediaItem) {
+        pinnedKey = item.key
+        if (source.isLocal) {
+            val idx = items.indexOfFirst { it.key == item.key }
+            if (idx >= 0) position = idx else pinned = item
+        } else if (seen.add(item.key)) {
+            items.add(0, item)
+            position = 0
+            structureVersion++
+        }
+        notifyChanged()
+    }
+
+    /** "Not interested": drop matching items, keeping the position on the same clip if possible. */
+    fun removeWhere(pred: (MediaItem) -> Boolean) {
+        if (source.isLocal) return
+        var before = 0
+        val keep = ArrayList<MediaItem>(items.size)
+        items.forEachIndexed { i, m -> if (pred(m)) { if (i < position) before++ } else keep.add(m) }
+        if (keep.size == items.size) return
+        items.clear(); items.addAll(keep)
+        structureVersion++
+        position = (position - before).coerceIn(0, (items.size - 1).coerceAtLeast(0))
+        notifyChanged()
+        ensureAhead(position)
     }
 
     /** Ask for more when the user gets near the end. */
@@ -185,6 +240,7 @@ class Feed(
         job?.cancel(); job = null
         items.clear(); seen.clear()
         streams = null; rotate = 0
+        structureVersion++
         position = 0; endReached = false; error = null
         notifyChanged()
         loadMore()
@@ -192,14 +248,19 @@ class Feed(
 }
 
 /** Holds feeds by source id. Niche/creator/search feeds are kept in a small LRU. */
-class FeedStore(private val api: RedgifsApi, private val prefs: Prefs, private val scope: CoroutineScope) {
+class FeedStore(
+    private val api: RedgifsApi,
+    private val prefs: Prefs,
+    private val history: History,
+    private val scope: CoroutineScope,
+) {
     private val feeds = object : LinkedHashMap<String, Feed>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Feed>): Boolean =
-            size > 12 && eldest.key != "explore" && eldest.key != "favourites"
+            size > 12 && eldest.key != "explore" && eldest.key != "favourites" && eldest.key != "history"
     }
 
     fun get(source: FeedSource): Feed = feeds.getOrPut(source.id) {
-        Feed(source, api, prefs, scope).also { it.loadMore() }
+        Feed(source, api, prefs, history, scope).also { it.loadMore() }
     }
 
     /** Settings changed (filter, sort, following-only...): start every feed over. */
@@ -209,5 +270,10 @@ class FeedStore(private val api: RedgifsApi, private val prefs: Prefs, private v
 
     fun reset(source: FeedSource) {
         feeds[source.id]?.reset()
+    }
+
+    /** Drop items matching a new "not interested" rule from every loaded feed. */
+    fun removeEverywhere(pred: (MediaItem) -> Boolean) {
+        feeds.values.toList().forEach { it.removeWhere(pred) }
     }
 }

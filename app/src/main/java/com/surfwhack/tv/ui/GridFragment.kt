@@ -16,6 +16,7 @@ import androidx.recyclerview.widget.RecyclerView
 import coil.dispose
 import coil.load
 import com.surfwhack.tv.R
+import com.surfwhack.tv.data.BlockRule
 import com.surfwhack.tv.data.Feed
 import com.surfwhack.tv.data.FeedSource
 import com.surfwhack.tv.data.Followable
@@ -39,6 +40,7 @@ class GridFragment : Fragment(), KeyHandler, Feed.Listener {
     private lateinit var spinner: ProgressBar
     private val adapter = TileAdapter()
     private var shownCount = 0
+    private var shownVersion = -1
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View =
         inflater.inflate(R.layout.fragment_grid, container, false)
@@ -62,6 +64,7 @@ class GridFragment : Fragment(), KeyHandler, Feed.Listener {
         super.onStart()
         feed.addListener(this)
         shownCount = feed.items.size
+        shownVersion = feed.structureVersion
         adapter.notifyDataSetChanged()
         render()
         focusPosition(feed.position)
@@ -76,10 +79,12 @@ class GridFragment : Fragment(), KeyHandler, Feed.Listener {
         if (view == null) return
         val newCount = feed.items.size
         when {
+            feed.structureVersion != shownVersion -> adapter.notifyDataSetChanged()
             newCount > shownCount -> adapter.notifyItemRangeInserted(shownCount, newCount - shownCount)
             newCount != shownCount -> adapter.notifyDataSetChanged()
         }
         shownCount = newCount
+        shownVersion = feed.structureVersion
         render()
         if (newCount > 0 && grid.focusedChild == null && !grid.hasFocus()) focusPosition(feed.position)
     }
@@ -139,6 +144,16 @@ class GridFragment : Fragment(), KeyHandler, Feed.Listener {
             if (!(s is FeedSource.Niche && s.nicheId == n)) {
                 labels += "# ${nicheName(n)}"
                 actions += { feed.position = pos; main.openFeed(FeedSource.Niche(n, nicheName(n))) }
+            }
+        }
+        if (item.creator.isNotEmpty() && !source.isLocal) {
+            labels += "🚫 Hide @${item.creator}"
+            actions += {
+                val rule = BlockRule(BlockRule.Type.CREATOR, item.creator)
+                prefs.addBlock(rule)
+                if (prefs.isFollowed(creator)) prefs.toggleFollow(creator)
+                main.toast("Hidden: ${rule.display}  (Menu → Hidden to undo)")
+                app.feeds.removeEverywhere(rule::matches)
             }
         }
         labels += "⛶ Full-screen view"

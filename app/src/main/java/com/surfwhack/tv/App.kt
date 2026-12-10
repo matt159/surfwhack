@@ -6,7 +6,16 @@ import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import com.surfwhack.tv.data.FeedStore
+import com.surfwhack.tv.data.History
+import com.surfwhack.tv.data.VideoPreloader
 import com.surfwhack.tv.data.Prefs
 import com.surfwhack.tv.data.RedgifsApi
 import kotlinx.coroutines.CoroutineScope
@@ -16,11 +25,28 @@ import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
+@OptIn(UnstableApi::class)
 class App : Application(), ImageLoaderFactory {
     lateinit var prefs: Prefs; private set
     lateinit var http: OkHttpClient; private set
     lateinit var redgifs: RedgifsApi; private set
     lateinit var feeds: FeedStore; private set
+    lateinit var history: History; private set
+
+    /** Recently played video, kept on disk so ▲ / rewatching doesn't download again. */
+    val mediaCache: SimpleCache by lazy {
+        SimpleCache(cacheDir.resolve("media"), LeastRecentlyUsedCacheEvictor(MEDIA_CACHE_BYTES), StandaloneDatabaseProvider(this))
+    }
+
+    /** Network-through-cache source used by the player and the preloader. */
+    val mediaDataSource: CacheDataSource.Factory by lazy {
+        CacheDataSource.Factory()
+            .setCache(mediaCache)
+            .setUpstreamDataSourceFactory(OkHttpDataSource.Factory(http))
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+    }
+
+    val preloader by lazy { VideoPreloader(mediaDataSource, appScope) }
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     override fun onCreate() {
@@ -39,7 +65,8 @@ class App : Application(), ImageLoaderFactory {
             }
             .build()
         redgifs = RedgifsApi(http)
-        feeds = FeedStore(redgifs, prefs, appScope)
+        history = History(filesDir, appScope)
+        feeds = FeedStore(redgifs, prefs, history, appScope)
     }
 
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
@@ -60,6 +87,7 @@ class App : Application(), ImageLoaderFactory {
     }
 
     companion object {
+        private const val MEDIA_CACHE_BYTES = 300L * 1024 * 1024
         const val USER_AGENT = "android:com.surfwhack.tv:v1.0 (tv media browser)"
         lateinit var instance: App; private set
     }

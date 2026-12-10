@@ -12,6 +12,7 @@ data class MediaItem(
     /** Description, or the tags when there's no description. */
     val title: String,
     val niches: List<String>,
+    val tags: List<String> = emptyList(),
     val kind: MediaKind,
     /** Full quality video (mp4) or large image. */
     val hdUrl: String,
@@ -31,7 +32,7 @@ data class MediaItem(
 
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id); put("creator", creator); put("title", title)
-        put("niches", JSONArray(niches)); put("kind", kind.name)
+        put("niches", JSONArray(niches)); put("tags", JSONArray(tags)); put("kind", kind.name)
         put("hd", hdUrl); put("sd", sdUrl); put("thumb", thumb); put("poster", poster)
         put("w", width); put("h", height); put("audio", hasAudio); put("dur", durationSec.toDouble())
     }
@@ -42,6 +43,7 @@ data class MediaItem(
             creator = o.optString("creator"),
             title = o.optString("title"),
             niches = o.optJSONArray("niches").strings(),
+            tags = o.optJSONArray("tags").strings(),
             kind = runCatching { MediaKind.valueOf(o.getString("kind")) }.getOrDefault(MediaKind.VIDEO),
             hdUrl = o.optString("hd"),
             sdUrl = o.optString("sd"),
@@ -69,6 +71,7 @@ data class MediaItem(
                 creator = g.optString("userName"),
                 title = desc ?: tags.joinToString(" · "),
                 niches = g.optJSONArray("niches").strings(),
+                tags = tags,
                 kind = kind,
                 hdUrl = hd.ifEmpty { sd },
                 sdUrl = sd.ifEmpty { hd },
@@ -124,11 +127,14 @@ sealed class FeedSource {
     data class Creator(val username: String) : FeedSource()
     data class Search(val text: String) : FeedSource()
     data object Favourites : FeedSource()
+    /** Recently watched, newest first. */
+    data object History : FeedSource()
 
     val id: String
         get() = when (this) {
             Explore -> "explore"
             Favourites -> "favourites"
+            History -> "history"
             is Niche -> "n/$nicheId/$name"
             is Creator -> "u/" + username.lowercase()
             is Search -> "s/$text"
@@ -138,14 +144,19 @@ sealed class FeedSource {
         get() = when (this) {
             Explore -> "Explore"
             Favourites -> "Favourites"
+            History -> "History"
             is Niche -> name
             is Creator -> "@$username"
             is Search -> "\"$text\""
         }
 
+    /** Lists kept on the device rather than fetched from Redgifs. */
+    val isLocal get() = this == Favourites || this == History
+
     companion object {
         fun fromId(id: String): FeedSource = when {
             id == "favourites" -> Favourites
+            id == "history" -> History
             id.startsWith("n/") -> id.removePrefix("n/").let { Niche(it.substringBefore('/'), it.substringAfter('/', it)) }
             id.startsWith("u/") -> Creator(id.removePrefix("u/"))
             id.startsWith("s/") -> Search(id.removePrefix("s/"))
@@ -157,3 +168,29 @@ sealed class FeedSource {
 /** "just-boobs" → "Just Boobs" (niche ids are slugs of their names). */
 fun nicheName(id: String): String =
     id.split('-').joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
+
+/** "Not interested": hides every clip from a creator, in a niche, or with a tag. */
+data class BlockRule(val type: Type, val value: String) {
+    enum class Type(val label: String) { CREATOR("Creator"), NICHE("Niche"), TAG("Tag") }
+
+    val key get() = "${type.name}:${value.lowercase()}"
+    val display get() = when (type) {
+        Type.CREATOR -> "@$value"
+        Type.NICHE -> "# ${nicheName(value)}"
+        Type.TAG -> "tag: $value"
+    }
+
+    fun matches(m: MediaItem): Boolean = when (type) {
+        Type.CREATOR -> m.creator.equals(value, ignoreCase = true)
+        Type.NICHE -> m.niches.any { it.equals(value, ignoreCase = true) }
+        Type.TAG -> m.tags.any { it.equals(value, ignoreCase = true) }
+    }
+
+    fun toJson() = JSONObject().apply { put("type", type.name); put("value", value) }
+
+    companion object {
+        fun fromJson(o: JSONObject) = BlockRule(
+            runCatching { Type.valueOf(o.getString("type")) }.getOrDefault(Type.TAG), o.getString("value"),
+        )
+    }
+}
