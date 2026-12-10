@@ -35,9 +35,12 @@ class App : Application(), ImageLoaderFactory {
             .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
             .addInterceptor { chain ->
                 val req = chain.request()
-                chain.proceed(
-                    if (req.header("User-Agent") == null) req.newBuilder().header("User-Agent", USER_AGENT).build() else req
-                )
+                val b = req.newBuilder()
+                if (req.header("User-Agent") == null) b.header("User-Agent", USER_AGENT)
+                // Answer Reddit's "are you over 18?" interstitial up front, like a browser that
+                // already clicked "yes". Content filtering is still done by the in-app NSFW toggle.
+                if (req.url.host == "reddit.com" || req.url.host.endsWith(".reddit.com")) b.header("Cookie", "over18=1")
+                chain.proceed(b.build())
             }
             .build()
         reddit = RedditApi(http)
