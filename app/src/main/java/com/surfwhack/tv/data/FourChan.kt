@@ -24,6 +24,7 @@ class FourChanApi(private val http: OkHttpClient) {
     private var lastRequestAt = 0L
     private var boardsCache: List<Followable>? = null
     private val catalogCache = HashMap<String, Pair<Long, List<Thread>>>()
+    private val threadCache = HashMap<String, Pair<Long, List<MediaItem>>>()
 
     private suspend fun getJson(path: String): String = gate.withLock {
         val wait = 1_000 - (System.currentTimeMillis() - lastRequestAt)
@@ -87,7 +88,16 @@ class FourChanApi(private val http: OkHttpClient) {
 
     /** Every file posted in a thread, in posting order. */
     suspend fun thread(board: String, no: Long): List<MediaItem> {
+        val key = "$board/$no"
+        threadCache[key]?.takeIf { System.currentTimeMillis() - it.first < 180_000 }?.let { return it.second }
         val json = JSONObject(getJson("/$board/thread/$no.json"))
+        return parseThread(board, no, json).also {
+            threadCache[key] = System.currentTimeMillis() to it
+            if (threadCache.size > 200) threadCache.entries.removeAll { e -> System.currentTimeMillis() - e.value.first > 180_000 }
+        }
+    }
+
+    private suspend fun parseThread(board: String, no: Long, json: JSONObject): List<MediaItem> {
         return withContext(Dispatchers.Default) {
             val posts = json.optJSONArray("posts") ?: JSONArray()
             val op = posts.optJSONObject(0)
@@ -188,22 +198,29 @@ class FourChanProvider(private val api: FourChanApi) : Provider {
     }
 
     /**
-     * Explore: the files people reply to most. Each page reads the next-busiest thread on
-     * every board (ranked once, by reply count) and returns their replied-to files, most
-     * replies first.
+     * Explore: the files people reply to most, most replies first. The first page reads the
+     * [FIRST_SCAN] busiest threads on every board before showing anything, so the top of
+     * the feed really is the most-replied. Later pages read the next-busiest thread on each
+     * board, and the feed slots their files into reply order ([MediaStream.ranked]).
      */
     private fun mostRepliedStream(boards: List<String>): MediaStream {
         var ranked: List<List<FourChanApi.Thread>>? = null
-        return MediaStream(0) { page, _ ->
+        return MediaStream(0, ranked = true) { page, _ ->
+            progress("Reading ${boards.joinToString(" ") { "/$it/" }}…")
             val lists = ranked ?: boards.map { b ->
                 runCatching { api.catalog(b) }.getOrDefault(emptyList()).sortedByDescending { it.replies }
             }.also { ranked = it }
-            val batch = lists.mapNotNull { it.getOrNull(page - 1) }
+            val range = if (page == 1) 0 until FIRST_SCAN else (FIRST_SCAN + page - 2).let { it..it }
+            // Busiest first across boards: 1st of each board, then 2nd of each...
+            val batch = range.flatMap { i -> lists.mapNotNull { it.getOrNull(i) } }
             if (batch.isEmpty()) return@MediaStream Page(emptyList(), null)
-            val items = batch.flatMap { t -> runCatching { api.thread(t.board, t.no) }.getOrDefault(emptyList()) }
-                .filter { it.replies > 0 }
-                .sortedByDescending { it.replies }
-            Page(items, if (lists.any { it.size > page }) page + 1 else null)
+            val items = ArrayList<MediaItem>()
+            batch.forEachIndexed { n, t ->
+                if (page == 1) progress("Finding the most-replied posts…\n${n + 1} / ${batch.size} threads")
+                items += runCatching { api.thread(t.board, t.no) }.getOrDefault(emptyList()).filter { it.replies > 0 }
+            }
+            items.sortByDescending { it.replies }
+            Page(items, if (lists.any { it.size > range.last + 1 }) page + 1 else null)
         }
     }
 
@@ -224,6 +241,11 @@ class FourChanProvider(private val api: FourChanApi) : Provider {
             is FeedSource.Search -> listOf(searchStream(source.text, boards.ifEmpty { defaultBoards }, sort))
             FeedSource.Favourites, FeedSource.History -> emptyList()
         }
+    }
+
+    private companion object {
+        /** Threads per board read before Explore shows anything. */
+        const val FIRST_SCAN = 5
     }
 
     override suspend fun featuredGroups(): List<Followable> {

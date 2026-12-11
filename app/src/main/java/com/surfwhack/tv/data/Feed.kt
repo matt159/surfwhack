@@ -32,6 +32,8 @@ class Feed(
     var structureVersion = 0; private set
     var endReached = false; private set
     var error: String? = null; private set
+    /** What a slow load is doing, shown while the feed is still empty. */
+    var progress: String? = null; private set
     val isLoading get() = job?.isActive == true
     private var job: Job? = null
     private var streams: List<MediaStream>? = null
@@ -100,7 +102,8 @@ class Feed(
                         batch.map { st ->
                             async {
                                 try {
-                                    st.fetch(st.nextPage!!, st.count).also { st.nextPage = it.nextPage }
+                                    st.onProgress = { p -> progress = p; notifyChanged() }
+                                    st.fetch(st, st.nextPage!!, st.count).also { st.nextPage = it.nextPage }
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (e: Exception) {
@@ -122,8 +125,17 @@ class Feed(
                     }
                     // 4chan Explore is ranked by replies, so leave its order alone.
                     if (prefs.shuffle && source == FeedSource.Explore && prefs.followingOnly && prefs.provider == ProviderId.REDGIFS) fresh.shuffle()
+                    val wasEmpty = items.isEmpty()
                     items.addAll(fresh)
                     added += fresh.size
+                    if (fresh.isNotEmpty() && all.any { it.ranked }) {
+                        // Keep everything after the current item in reply order, so new finds
+                        // with more replies come up next rather than at the end.
+                        val start = if (wasEmpty) 0 else (position + 1).coerceAtMost(items.size)
+                        val tail = items.subList(start, items.size)
+                        val sorted = tail.sortedByDescending { it.replies }
+                        if (sorted != tail) { tail.clear(); tail.addAll(sorted); structureVersion++ }
+                    }
                     if (added > 0) notifyChanged()
                 }
                 if (all.none { it.nextPage != null }) endReached = true
@@ -134,6 +146,7 @@ class Feed(
                 error = e.message ?: "Couldn't load"
             } finally {
                 job = null
+                progress = null
                 notifyChanged()
             }
         }

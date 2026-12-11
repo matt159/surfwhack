@@ -237,7 +237,10 @@ class ViewerFragment : Fragment(), KeyHandler, Feed.Listener {
             counter.text = ""
             badges.text = ""
             when {
-                feed.isLoading -> { spinner.visibility = View.VISIBLE; message.visibility = View.GONE }
+                feed.isLoading -> {
+                    spinner.visibility = View.VISIBLE
+                    feed.progress?.let { showMessage(it) } ?: run { message.visibility = View.GONE }
+                }
                 feed.error != null -> showMessage(feed.error!! + if (source != FeedSource.Favourites && !feed.endReached) "\n\nPress OK to retry" else "")
                 else -> showMessage("Nothing here.")
             }

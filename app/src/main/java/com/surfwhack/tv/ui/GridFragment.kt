@@ -103,6 +103,9 @@ class GridFragment : Fragment(), KeyHandler, Feed.Listener {
                 if (source != FeedSource.Favourites && feed.error != null) "\n\nPress OK to retry" else ""
             message.visibility = View.VISIBLE
             message.requestFocus()
+        } else if (feed.items.isEmpty() && feed.progress != null) {
+            message.text = feed.progress
+            message.visibility = View.VISIBLE
         } else {
             message.visibility = View.GONE
         }

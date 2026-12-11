@@ -1,8 +1,18 @@
 package com.surfwhack.tv.data
 
-/** One paged source of media inside a feed; a feed interleaves several. */
-class MediaStream(val count: Int, val fetch: suspend (page: Int, count: Int) -> Page<MediaItem>) {
+/**
+ * One paged source of media inside a feed; a feed interleaves several.
+ * [ranked]: the feed keeps everything not yet viewed sorted by [MediaItem.replies].
+ */
+class MediaStream(
+    val count: Int,
+    val ranked: Boolean = false,
+    val fetch: suspend MediaStream.(page: Int, count: Int) -> Page<MediaItem>,
+) {
     var nextPage: Int? = 1
+    /** Set by the feed while fetching: report slow progress ("12/20 threads"). */
+    var onProgress: ((String) -> Unit)? = null
+    fun progress(text: String) { onProgress?.invoke(text) }
 }
 
 /** A site the app can browse: where feeds come from and how its niches/boards are listed. */
