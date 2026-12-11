@@ -20,6 +20,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.surfwhack.tv.R
 import com.surfwhack.tv.data.FeedSource
 import com.surfwhack.tv.data.Followable
+import com.surfwhack.tv.data.ProviderId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
@@ -37,6 +38,8 @@ class BrowseFragment : Fragment(), KeyHandler {
 
     private val main get() = requireActivity() as MainActivity
     private val app get() = main.app
+    /** The site being browsed; fixed for this page's lifetime. */
+    private val provider by lazy { app.providers[app.prefs.provider] }
 
     private lateinit var search: EditText
     private lateinit var list: RecyclerView
@@ -68,6 +71,8 @@ class BrowseFragment : Fragment(), KeyHandler {
         list = view.findViewById(R.id.list)
         spinner = view.findViewById(R.id.spinner)
         message = view.findViewById(R.id.message)
+        view.findViewById<TextView>(R.id.browseTitle).text = provider.browseTitle
+        search.hint = if (provider.hasCreatorSearch) "🔍  Search niches, creators and clips" else "🔍  Search ${provider.groupNoun}s and threads"
 
         list.layoutManager = LinearLayoutManager(requireContext())
         list.adapter = adapter
@@ -121,17 +126,17 @@ class BrowseFragment : Fragment(), KeyHandler {
         val q = query
         loadJob = viewLifecycleOwner.lifecycleScope.launch {
             try {
-                val api = app.redgifs
+                val api = provider
                 if (q.isEmpty()) {
-                    if (page == 1 && trending.isEmpty()) trending = runCatching { api.trendingNiches() }.getOrDefault(emptyList())
-                    val p = api.niches(page)
+                    if (page == 1 && trending.isEmpty()) trending = runCatching { api.featuredGroups() }.getOrDefault(emptyList())
+                    val p = api.groups(page)
                     if (q != query) return@launch
                     add(p.items); nichePage = p.nextPage
                 } else {
-                    val creatorsJob: Deferred<List<Followable>>? = if (page == 1) {
-                        async { runCatching { api.searchCreators(q, 1).items }.getOrDefault(emptyList()) }
+                    val creatorsJob: Deferred<List<Followable>>? = if (page == 1 && api.hasCreatorSearch) {
+                        async { runCatching { api.searchCreators(q) }.getOrDefault(emptyList()) }
                     } else null
-                    val p = api.searchNiches(q, page)
+                    val p = api.searchGroups(q, page)
                     val c = creatorsJob?.await()
                     if (q != query) return@launch
                     if (c != null) creators = c
@@ -141,7 +146,7 @@ class BrowseFragment : Fragment(), KeyHandler {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                message.text = e.message ?: "Couldn't load niches"
+                message.text = e.message ?: "Couldn't load ${provider.groupNoun}s"
                 message.visibility = View.VISIBLE
             } finally {
                 spinner.visibility = View.GONE
@@ -158,7 +163,7 @@ class BrowseFragment : Fragment(), KeyHandler {
         val focusedKey = (list.focusedChild?.let { list.getChildAdapterPosition(it) }
             ?.let { rows.getOrNull(it) } as? Row.Item)?.f?.storeKey
         rows.clear()
-        val followed = app.prefs.followed.filter { query.isEmpty() || it.name.contains(query, ignoreCase = true) }
+        val followed = app.prefs.followed.filter { it.provider == provider.id && (query.isEmpty() || it.name.contains(query, ignoreCase = true)) }
         if (query.isNotEmpty()) rows += Row.SearchClips(query)
         if (followed.isNotEmpty()) {
             rows += Row.Header("★ Following (${followed.size})")
@@ -168,10 +173,10 @@ class BrowseFragment : Fragment(), KeyHandler {
         if (query.isEmpty()) {
             val t = trending.filter { it.storeKey !in followedKeys }
             if (t.isNotEmpty()) {
-                rows += Row.Header("Trending niches")
+                rows += Row.Header(if (provider.id == ProviderId.FOURCHAN) "Clip boards" else "Trending niches")
                 t.forEach { rows += Row.Item(it) }
             }
-            rows += Row.Header("All niches")
+            rows += Row.Header("All ${provider.groupNoun}s")
             niches.filter { it.storeKey !in followedKeys }.forEach { rows += Row.Item(it) }
         } else {
             val c = creators.filter { it.storeKey !in followedKeys }
@@ -179,7 +184,7 @@ class BrowseFragment : Fragment(), KeyHandler {
                 rows += Row.Header("Creators")
                 c.forEach { rows += Row.Item(it) }
             }
-            rows += Row.Header("Niches")
+            rows += Row.Header(provider.groupNoun.replaceFirstChar { it.uppercase() } + "s")
             niches.filter { it.storeKey !in followedKeys }.forEach { rows += Row.Item(it) }
         }
         adapter.notifyDataSetChanged()
@@ -263,15 +268,17 @@ class BrowseFragment : Fragment(), KeyHandler {
                 is Row.Header -> (v as TextView).text = r.text
                 is Row.SearchClips -> {
                     v.findViewById<TextView>(R.id.name).text = "🔍  Search clips for \"${r.text}\""
-                    v.findViewById<TextView>(R.id.meta).text = "Clips whose tags or description match"
+                    v.findViewById<TextView>(R.id.meta).text =
+                        if (provider.id == ProviderId.FOURCHAN) "Threads whose subject or opening post match (followed boards, or /gif/ and /wsg/)"
+                        else "Clips whose tags or description match"
                     v.findViewById<View>(R.id.star).visibility = View.GONE
-                    v.findViewById<View>(R.id.row).setOnClickListener { main.openFeed(FeedSource.Search(r.text)) }
+                    v.findViewById<View>(R.id.row).setOnClickListener { main.openFeed(FeedSource.Search(r.text, provider.id)) }
                 }
                 is Row.Item -> {
                     val f = r.f
                     v.findViewById<TextView>(R.id.name).text =
-                        (if (f.type == Followable.Type.CREATOR) "👤  " else "#  ") + f.display
-                    v.findViewById<TextView>(R.id.meta).text = f.meta.ifEmpty { if (f.type == Followable.Type.CREATOR) "Creator" else "Niche" }
+                        (if (f.type == Followable.Type.CREATOR) "👤  " else if (f.provider == ProviderId.FOURCHAN) "" else "#  ") + f.display
+                    v.findViewById<TextView>(R.id.meta).text = f.meta.ifEmpty { if (f.type == Followable.Type.CREATOR) "Creator" else provider.groupNoun.replaceFirstChar { it.uppercase() } }
                     val star = v.findViewById<TextView>(R.id.star)
                     star.visibility = View.VISIBLE
                     bindStar(star, f)

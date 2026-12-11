@@ -14,6 +14,7 @@ import com.surfwhack.tv.R
 import com.surfwhack.tv.data.BlockRule
 import com.surfwhack.tv.data.FeedSource
 import com.surfwhack.tv.data.MediaFilter
+import com.surfwhack.tv.data.ProviderId
 import com.surfwhack.tv.data.SortMode
 
 /** Slide-in side menu: navigation plus the quick toggles. */
@@ -37,13 +38,18 @@ class MenuFragment : Fragment(), KeyHandler {
         view.setOnClickListener { main.closeMenu() }
 
         addSection("Browse")
+        add({ "🌐  Source: ${prefs.provider.label}" }) {
+            prefs.provider = ProviderId.entries[(prefs.provider.ordinal + 1) % ProviderId.entries.size]
+            main.app.feeds.reset(FeedSource.Explore)
+            main.toast("Source: ${prefs.provider.label}")
+        }
         add({ "🏠  Explore" }) { main.closeMenu(); main.showHome() }
-        add({ "#  Niches & creators" }) { main.openBrowse() }
+        add({ if (prefs.provider == ProviderId.FOURCHAN) "📋  Boards" else "#  Niches & creators" }) { main.openBrowse() }
         add({ "♥  Favourites (${prefs.favourites.size})" }) { main.openFeed(FeedSource.Favourites) }
         add({ "🕘  History" }) { main.openFeed(FeedSource.History) }
 
         addSection("Explore page")
-        add({ "★  Following only: ${onOff(prefs.followingOnly)} (${prefs.followed.size})" }) {
+        add({ "★  Following only: ${onOff(prefs.followingOnly)} (${prefs.followed.count { it.provider == prefs.provider }})" }) {
             prefs.followingOnly = !prefs.followingOnly
             main.app.feeds.reset(FeedSource.Explore)
         }

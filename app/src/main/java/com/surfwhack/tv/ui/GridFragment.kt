@@ -20,7 +20,7 @@ import com.surfwhack.tv.data.BlockRule
 import com.surfwhack.tv.data.Feed
 import com.surfwhack.tv.data.FeedSource
 import com.surfwhack.tv.data.Followable
-import com.surfwhack.tv.data.nicheName
+import com.surfwhack.tv.data.ProviderId
 import com.surfwhack.tv.data.MediaItem
 import com.surfwhack.tv.data.MediaKind
 
@@ -128,28 +128,31 @@ class GridFragment : Fragment(), KeyHandler, Feed.Listener {
             main.toast(if (now) "♥ Added to favourites" else "Removed from favourites")
             adapter.notifyItemChanged(pos)
         }
-        val creator = Followable(Followable.Type.CREATOR, item.creator, item.creator)
-        labels += if (prefs.isFollowed(creator)) "★ Unfollow @${item.creator}" else "☆ Follow @${item.creator}"
-        actions += {
-            val now = prefs.toggleFollow(creator)
-            main.toast(if (now) "★ Following @${item.creator}" else "Unfollowed @${item.creator}")
-            if (prefs.followingOnly && !(isRoot && source == FeedSource.Explore)) app.feeds.reset(FeedSource.Explore)
+        val creator = item.creatorFollowable
+        if (item.canFollowCreator) {
+            labels += if (prefs.isFollowed(creator)) "★ Unfollow ${item.creatorDisplay}" else "☆ Follow ${item.creatorDisplay}"
+            actions += {
+                val now = prefs.toggleFollow(creator)
+                main.toast(if (now) "★ Following ${item.creatorDisplay}" else "Unfollowed ${item.creatorDisplay}")
+                if (prefs.followingOnly && !(isRoot && source == FeedSource.Explore)) app.feeds.reset(FeedSource.Explore)
+            }
         }
         val s = source
-        if (!(s is FeedSource.Creator && s.username.equals(item.creator, true))) {
-            labels += "More from @${item.creator}"
-            actions += { feed.position = pos; main.openFeedViewer(FeedSource.Creator(item.creator)) }
+        if (!(s is FeedSource.Creator && s.provider == item.provider && s.username.equals(item.creator, true))) {
+            labels += item.moreLabel
+            actions += { feed.position = pos; main.openFeedViewer(item.creatorSource) }
         }
         item.niches.take(4).forEach { n ->
-            if (!(s is FeedSource.Niche && s.nicheId == n)) {
-                labels += "# ${nicheName(n)}"
-                actions += { feed.position = pos; main.openFeed(FeedSource.Niche(n, nicheName(n))) }
+            if (!(s is FeedSource.Niche && s.provider == item.provider && s.nicheId == n)) {
+                val g = item.groupFollowable(n)
+                labels += (if (item.provider == ProviderId.FOURCHAN) "" else "# ") + g.name
+                actions += { feed.position = pos; main.openFeed(g.source) }
             }
         }
         if (item.creator.isNotEmpty() && !source.isLocal) {
-            labels += "🚫 Hide @${item.creator}"
+            labels += if (item.provider == ProviderId.FOURCHAN) "🚫 Hide this thread" else "🚫 Hide ${item.creatorDisplay}"
             actions += {
-                val rule = BlockRule(BlockRule.Type.CREATOR, item.creator)
+                val rule = BlockRule(BlockRule.Type.CREATOR, item.creator, item.provider)
                 prefs.addBlock(rule)
                 if (prefs.isFollowed(creator)) prefs.toggleFollow(creator)
                 main.toast("Hidden: ${rule.display}  (Menu → Hidden to undo)")
@@ -255,7 +258,7 @@ class GridFragment : Fragment(), KeyHandler, Feed.Listener {
                 if (app.prefs.isFavourite(item)) append("♥ ")
                 append(if (item.kind == MediaKind.VIDEO) (if (item.hasAudio) "▶ 🔊" else "▶") else "IMG")
             }
-            label.text = "@${item.creator}" + if (item.title.isNotBlank()) " · ${item.title}" else ""
+            label.text = item.creatorDisplay + if (item.title.isNotBlank()) " · ${item.title}" else ""
         }
     }
 

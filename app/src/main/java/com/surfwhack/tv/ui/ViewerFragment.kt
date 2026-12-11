@@ -34,7 +34,7 @@ import com.surfwhack.tv.data.FeedSource
 import com.surfwhack.tv.data.Followable
 import com.surfwhack.tv.data.MediaItem
 import com.surfwhack.tv.data.MediaKind
-import com.surfwhack.tv.data.nicheName
+import com.surfwhack.tv.data.ProviderId
 
 /**
  * Full-screen, one-item-at-a-time viewer.
@@ -277,14 +277,15 @@ class ViewerFragment : Fragment(), KeyHandler, Feed.Listener {
         }
     }
 
-    private fun creatorOf(item: MediaItem) = Followable(Followable.Type.CREATOR, item.creator, item.creator)
+    private fun creatorOf(item: MediaItem) = item.creatorFollowable
 
     private fun updateTexts(item: MediaItem) {
-        val following = app.prefs.isFollowed(creatorOf(item))
+        val following = item.canFollowCreator && app.prefs.isFollowed(creatorOf(item))
+        val fourChan = item.provider == ProviderId.FOURCHAN
         subText.text = buildString {
-            append("@").append(item.creator)
+            append(item.creatorDisplay)
             if (following) append("  ★")
-            if (item.niches.isNotEmpty()) append("   ·   ").append(item.niches.take(3).joinToString(", ") { nicheName(it) })
+            if (item.niches.isNotEmpty() && !fourChan) append("   ·   ").append(item.niches.take(3).joinToString(", ") { item.groupName(it) })
             if (item.kind == MediaKind.VIDEO) {
                 if (item.durationSec > 0) append("   ·   ").append(formatDuration(item.durationSec))
                 if (!item.hasAudio) append("   ·   no sound")
@@ -295,15 +296,17 @@ class ViewerFragment : Fragment(), KeyHandler, Feed.Listener {
         val onThisCreator = isCreatorFeed(item)
         hint.text = buildString {
             append("▼ next   ▲ previous")
-            if (!onThisCreator) append("   ▶ more from @").append(item.creator)
+            if (!onThisCreator) append("   ▶ ").append(item.moreLabel.replaceFirstChar { it.lowercase() })
             append(if (isRoot) "   ◀ menu" else "   ◀ back")
             append("   OK actions")
         }
         counter.text = "${feed.title}   ${feed.position + 1} / ${feed.items.size}${if (feed.endReached) "" else "+"}"
         badges.text = if (app.prefs.isFavourite(item)) "♥" else ""
         actFav.text = if (app.prefs.isFavourite(item)) "♥ Unfavourite" else "♡ Favourite"
-        actStar.text = if (following) "★ Unfollow @${item.creator}" else "☆ Follow @${item.creator}"
-        actSub.text = "More from @${item.creator}"
+        actStar.text = if (following) "★ Unfollow ${item.creatorDisplay}" else "☆ Follow ${item.creatorDisplay}"
+        actStar.visibility = if (item.canFollowCreator) View.VISIBLE else View.GONE
+        actSub.text = item.moreLabel
+        actNiches.text = if (fourChan) "Board /${item.niches.firstOrNull().orEmpty()}/…" else "# Niches…"
         actSub.visibility = if (onThisCreator) View.GONE else View.VISIBLE
         actNiches.visibility = if (item.niches.isEmpty()) View.GONE else View.VISIBLE
         actGrid.text = "▦ Grid view"
@@ -315,7 +318,7 @@ class ViewerFragment : Fragment(), KeyHandler, Feed.Listener {
 
     private fun isCreatorFeed(item: MediaItem): Boolean {
         val s = source
-        return s is FeedSource.Creator && s.username.equals(item.creator, true)
+        return s is FeedSource.Creator && s.provider == item.provider && s.username.equals(item.creator, true)
     }
 
     private fun formatDuration(sec: Float): String {
@@ -399,9 +402,9 @@ class ViewerFragment : Fragment(), KeyHandler, Feed.Listener {
     private fun notInterested() {
         val item = current() ?: return
         val rules = buildList {
-            if (item.creator.isNotEmpty()) add(BlockRule(BlockRule.Type.CREATOR, item.creator))
-            item.niches.forEach { add(BlockRule(BlockRule.Type.NICHE, it)) }
-            item.tags.take(10).forEach { add(BlockRule(BlockRule.Type.TAG, it)) }
+            if (item.creator.isNotEmpty()) add(BlockRule(BlockRule.Type.CREATOR, item.creator, item.provider))
+            item.niches.forEach { add(BlockRule(BlockRule.Type.NICHE, it, item.provider)) }
+            item.tags.take(10).forEach { add(BlockRule(BlockRule.Type.TAG, it, item.provider)) }
         }
         if (rules.isEmpty()) return
         AlertDialog.Builder(requireContext(), android.R.style.Theme_Material_Dialog_Alert)
@@ -425,6 +428,7 @@ class ViewerFragment : Fragment(), KeyHandler, Feed.Listener {
         val p = player ?: return
         val builder = ExoItem.Builder().setUri(url).setMediaId(item.key)
         if (url.substringBefore('?').endsWith(".mp4")) builder.setMimeType(MimeTypes.VIDEO_MP4)
+        else if (url.substringBefore('?').endsWith(".webm")) builder.setMimeType(MimeTypes.VIDEO_WEBM)
         playerView.visibility = View.VISIBLE
         p.repeatMode = if (app.prefs.autoAdvance) Player.REPEAT_MODE_OFF else Player.REPEAT_MODE_ONE
         p.volume = if (app.prefs.muted || !item.hasAudio) 0f else 1f
@@ -511,8 +515,9 @@ class ViewerFragment : Fragment(), KeyHandler, Feed.Listener {
 
     private fun toggleStar() {
         val item = current() ?: return
+        if (!item.canFollowCreator) return
         val now = app.prefs.toggleFollow(creatorOf(item))
-        main.toast(if (now) "★ Following @${item.creator}" else "Unfollowed @${item.creator}")
+        main.toast(if (now) "★ Following ${item.creatorDisplay}" else "Unfollowed ${item.creatorDisplay}")
         updateTexts(item)
         followChanged()
     }
@@ -525,9 +530,9 @@ class ViewerFragment : Fragment(), KeyHandler, Feed.Listener {
     /** Lists the clip's niches: pick one to open it or follow it. */
     private fun showNiches() {
         val item = current() ?: return
-        val niches = item.niches.map { Followable(Followable.Type.NICHE, it, nicheName(it)) }
+        val niches = item.niches.map { item.groupFollowable(it) }
         AlertDialog.Builder(requireContext(), android.R.style.Theme_Material_Dialog_Alert)
-            .setTitle("Niches")
+            .setTitle(if (item.provider == ProviderId.FOURCHAN) "Board" else "Niches")
             .setItems(niches.map { (if (app.prefs.isFollowed(it)) "★ " else "") + it.name }.toTypedArray()) { _, which ->
                 val n = niches[which]
                 val following = app.prefs.isFollowed(n)
@@ -557,10 +562,10 @@ class ViewerFragment : Fragment(), KeyHandler, Feed.Listener {
         val item = current() ?: return
         if (item.creator.isEmpty()) return
         if (isCreatorFeed(item)) {
-            main.toast("Already showing @${item.creator}")
+            main.toast("Already showing ${if (item.provider == ProviderId.FOURCHAN) "this thread" else item.creatorDisplay}")
             return
         }
-        main.openFeedViewer(FeedSource.Creator(item.creator))
+        main.openFeedViewer(item.creatorSource)
     }
 
     private fun togglePause() {

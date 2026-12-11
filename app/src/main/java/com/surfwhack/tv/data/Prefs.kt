@@ -13,6 +13,11 @@ class Prefs(context: Context) {
     // ---- settings -------------------------------------------------------------------------
 
     /** Explore page shows only followed niches & creators. */
+    /** Which site Explore and the browse page use. */
+    var provider: ProviderId
+        get() = runCatching { ProviderId.valueOf(sp.getString("provider", null) ?: "") }.getOrDefault(ProviderId.REDGIFS)
+        set(v) = sp.edit().putString("provider", v.name).apply()
+
     var followingOnly: Boolean
         get() = sp.getBoolean("followingOnly", false)
         set(v) = sp.edit().putBoolean("followingOnly", v).apply()

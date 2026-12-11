@@ -4,6 +4,9 @@ import android.app.Application
 import android.content.ComponentCallbacks2
 import coil.ImageLoader
 import coil.ImageLoaderFactory
+import coil.decode.GifDecoder
+import coil.decode.ImageDecoderDecoder
+import android.os.Build
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import androidx.annotation.OptIn
@@ -14,6 +17,8 @@ import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import com.surfwhack.tv.data.FeedStore
+import com.surfwhack.tv.data.FourChanApi
+import com.surfwhack.tv.data.Providers
 import com.surfwhack.tv.data.History
 import com.surfwhack.tv.data.VideoPreloader
 import com.surfwhack.tv.data.Prefs
@@ -31,6 +36,7 @@ class App : Application(), ImageLoaderFactory {
     lateinit var http: OkHttpClient; private set
     lateinit var redgifs: RedgifsApi; private set
     lateinit var feeds: FeedStore; private set
+    lateinit var providers: Providers; private set
     lateinit var history: History; private set
 
     /** Recently played video, kept on disk so ▲ / rewatching doesn't download again. */
@@ -66,7 +72,8 @@ class App : Application(), ImageLoaderFactory {
             .build()
         redgifs = RedgifsApi(http)
         history = History(filesDir, appScope)
-        feeds = FeedStore(redgifs, prefs, history, appScope)
+        providers = Providers(redgifs, FourChanApi(http))
+        feeds = FeedStore(providers, prefs, history, appScope)
     }
 
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
@@ -77,6 +84,8 @@ class App : Application(), ImageLoaderFactory {
         .allowRgb565(true)
         .crossfade(false)
         .respectCacheHeaders(false)
+        // Animated GIFs (4chan): the platform decoder on Android 9+, Coil's own before that.
+        .components { if (Build.VERSION.SDK_INT >= 28) add(ImageDecoderDecoder.Factory()) else add(GifDecoder.Factory()) }
         .build()
 
     override fun onTrimMemory(level: Int) {

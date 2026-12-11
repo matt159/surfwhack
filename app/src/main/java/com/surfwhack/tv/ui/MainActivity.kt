@@ -71,7 +71,8 @@ class MainActivity : FragmentActivity() {
         val last = app.history.last ?: return
         val source = prefs.lastSourceId?.let { FeedSource.fromId(it) } ?: FeedSource.Explore
         if (source == FeedSource.Explore) {
-            app.feeds.get(FeedSource.Explore).pin(last)
+            // Only bring the clip back if it's from the source Explore currently shows.
+            if (last.provider == prefs.provider) app.feeds.get(FeedSource.Explore).pin(last)
         } else {
             openFeed(source)
             app.feeds.get(source).pin(last)
