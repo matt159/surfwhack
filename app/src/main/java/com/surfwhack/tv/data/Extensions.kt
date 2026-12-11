@@ -57,9 +57,12 @@ class ExtensionSpec private constructor(val raw: JSONObject) {
         else -> fail("\"type\" must be \"json\" or \"html\"")
     }
     val baseUrl: String = raw.str("baseUrl") ?: fail("\"baseUrl\" is missing")
+    /** Old files listed extra hosts; requests may now go to any web host (each one's robots.txt is obeyed). */
     val hosts: Set<String> = raw.optJSONArray("hosts").strings().toSet()
     val minIntervalMs: Long = raw.optLong("minIntervalMs", 1_000).coerceAtLeast(250)
     val locked: Boolean = raw.optBoolean("locked", true)
+    /** false: the site's robots.txt is ignored (it's meant for search-engine crawlers; e.g. your own site). */
+    val obeyRobots: Boolean = raw.optBoolean("robots", true)
     val followCreators: Boolean = raw.optBoolean("followCreators", true)
     val headers: Map<String, String> = raw.optJSONObject("headers")?.let { h -> h.keys().asSequence().associateWith { h.optString(it) } }.orEmpty()
     val groupNoun: String = raw.optString("groupNoun", "category")
@@ -80,6 +83,9 @@ class ExtensionSpec private constructor(val raw: JSONObject) {
     val staticGroups: List<JSONObject> = groupsObj?.optJSONArray("static")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }.orEmpty()
     val groupsList: Request? = request(groupsObj?.optJSONObject("list"), "groups.list", media = false)
     val groupsSearch: Request? = request(groupsObj?.optJSONObject("search"), "groups.search", media = false)
+    /** Signing in to the site, if it has accounts. */
+    val login: LoginSpec? = raw.optJSONObject("login")?.let { LoginSpec.parse(it) { m -> fail(m) } }
+
     /** Menu → Browse: a group's threads (or albums, posts...), each opening the creator feed. */
     val threads: Request? = request(raw.optJSONObject("browse")?.optJSONObject("threads"), "browse.threads", media = false)
 
@@ -138,11 +144,53 @@ class ExtensionSpec private constructor(val raw: JSONObject) {
 }
 
 /** A source run from an [ExtensionSpec]. */
-class ExtensionProvider(val spec: ExtensionSpec, id: ProviderId, http: OkHttpClient) : ExternalProvider(id) {
+class ExtensionProvider(
+    val spec: ExtensionSpec, id: ProviderId, http: OkHttpClient, private val logins: ExtensionLogins? = null,
+) : ExternalProvider(id) {
+    /** With a login, requests carry the site's saved cookies. */
+    private val client = if (spec.login != null && logins != null) http.newBuilder().cookieJar(logins.jar(spec.id)).build() else http
     private val json = if (spec.type == ExtensionSpec.Type.JSON)
-        JsonClient(http, spec.baseUrl, spec.name, spec.minIntervalMs, spec.headers, spec.hosts, RobotsGate(http, spec.name)) else null
+        JsonClient(client, spec.baseUrl, spec.name, spec.minIntervalMs, spec.headers, spec.hosts, if (spec.obeyRobots) RobotsGate(client, spec.name) else null,
+            anyHost = true, dynamicHeaders = ::loginHeaders) else null
     private val html = if (spec.type == ExtensionSpec.Type.HTML)
-        HtmlClient(http, spec.baseUrl, spec.name, spec.minIntervalMs, spec.hosts) else null
+        HtmlClient(client, spec.baseUrl, spec.name, spec.minIntervalMs, spec.hosts, anyHost = true, headers = ::loginHeaders, obeyRobots = spec.obeyRobots) else null
+
+    // ---- login -------------------------------------------------------------------------------
+
+    val hasLogin get() = spec.login != null && logins != null
+    val isLoggedIn get() = spec.login?.let { l -> logins?.isLoggedIn(spec.id, l) } == true
+    /** The app should ask for the login now (has one, not optional, not logged in). */
+    val wantsLogin get() = hasLogin && !spec.login!!.optional && !isLoggedIn
+    val username get() = logins?.username(spec.id)
+
+    private fun loginHeaders(): Map<String, String> {
+        val l = spec.login ?: return emptyMap()
+        if (l.headers.isEmpty() || logins == null || !isLoggedIn) return emptyMap()
+        val token = logins.token(spec.id).orEmpty()
+        return l.headers.mapValues { it.value.replace("{token}", token) }
+    }
+
+    /** A "form" login. Throws [ApiException] with a reason to show. */
+    suspend fun logIn(username: String, password: String) {
+        val l = spec.login ?: return
+        val logins = logins ?: return
+        val token = FormLogin.run(client, spec, l, username, password)
+        logins.loggedIn(spec.id, username, token)
+    }
+
+    /** A "web" login finished: [cookies] are the login page's cookies by address. */
+    fun webLoginDone(cookies: Map<String, String>, username: String) {
+        val logins = logins ?: return
+        cookies.forEach { (url, header) -> url.toHttpUrlOrNull()?.let { logins.jar(spec.id).addAll(it, header) } }
+        logins.loggedIn(spec.id, username, null)
+    }
+
+    fun logOut() = logins?.logOut(spec.id)
+
+    private fun loggedOut(status: Int = 0): Nothing {
+        logins?.expired(spec.id)
+        throw ApiException("Log in to ${spec.name} first: Menu → 🔑 Log in", status)
+    }
 
     override val groupNoun get() = spec.groupNoun
     override val creatorNoun get() = spec.creatorNoun
@@ -278,7 +326,8 @@ class ExtensionProvider(val spec: ExtensionSpec, id: ProviderId, http: OkHttpCli
         var next: String? = null
         when (spec.type) {
             ExtensionSpec.Type.JSON -> {
-                val root: Any = json!!.getAny(url)
+                val root: Any = authed { json!!.getAny(url) }
+                spec.login?.loggedOutWhen?.let { if (JsonPaths.get(root, it) != null) loggedOut() }
                 val arr = JsonPaths.get(root, req.items)
                 val list = when (arr) {
                     is JSONArray -> (0 until arr.length()).map { arr.opt(it) }
@@ -295,7 +344,8 @@ class ExtensionProvider(val spec: ExtensionSpec, id: ProviderId, http: OkHttpCli
                 }
             }
             ExtensionSpec.Type.HTML -> {
-                val doc: Document = html!!.document(url)
+                val doc: Document = authed { html!!.document(url) }
+                spec.login?.loggedOutWhen?.let { if (doc.selectFirst(it) != null) loggedOut() }
                 withContext(Dispatchers.Default) {
                     doc.select(req.items).forEach { el -> map { f -> req.fields[f]?.let { eval(it) { e -> HtmlFields.text(el, e) } } }?.let(out::add) }
                 }
@@ -308,6 +358,13 @@ class ExtensionProvider(val spec: ExtensionSpec, id: ProviderId, http: OkHttpCli
         }
         if (next == cursor) next = null // a site repeating its last page
         return CursorPage(out, next)
+    }
+
+    /** A refusal (401/403) from a site with a login means it wants one. */
+    private inline fun <R> authed(block: () -> R): R = try {
+        block()
+    } catch (e: ApiException) {
+        if (hasLogin && (e.status == 401 || e.status == 403)) loggedOut(e.status) else throw e
     }
 
     companion object {
@@ -399,6 +456,7 @@ object HtmlFields {
 
 /** Installed extensions (files on the device) and the catalog (the repo's extensions/ folder). */
 class ExtensionStore(context: Context, private val http: OkHttpClient) {
+    val logins = ExtensionLogins(context)
     private val dir = File(context.filesDir, "extensions").apply { mkdirs() }
 
     class Installed(val spec: ExtensionSpec, val provider: ExtensionProvider)
@@ -432,6 +490,7 @@ class ExtensionStore(context: Context, private val http: OkHttpClient) {
 
     fun uninstall(id: String, providers: Providers, prefs: Prefs) {
         val inst = installed.remove(id) ?: return
+        logins.logOut(id)
         File(dir, "$id.json").delete()
         if (prefs.provider == inst.provider.id) prefs.provider = ProviderId.REDGIFS
         providers.remove(inst.provider.id)
@@ -452,7 +511,7 @@ class ExtensionStore(context: Context, private val http: OkHttpClient) {
                 else throw ExtensionException("changing \"prefix\" needs the app restarting after removing the old version")
             else -> throw ExtensionException("\"id\" ${spec.id} is a built-in source")
         }
-        val provider = ExtensionProvider(spec, pid, http)
+        val provider = ExtensionProvider(spec, pid, http, logins)
         installed[spec.id] = Installed(spec, provider)
         providers.put(provider)
     }

@@ -22,9 +22,10 @@ Contents
 7. [Paging](#7-paging)
 8. [Groups (categories, boards, tags…)](#8-groups)
 9. [Browse: forums and threads](#9-browse-forums-and-threads)
-10. [Being a good guest: robots.txt and pacing](#10-being-a-good-guest)
-11. [Testing your file](#11-testing-your-file)
-12. [Full HTML example](#12-full-html-example)
+10. [Logging in](#10-logging-in)
+11. [robots.txt, pacing and hosts](#11-robotstxt-pacing-and-hosts)
+12. [Testing your file](#12-testing-your-file)
+13. [Full HTML example](#13-full-html-example)
 
 ---
 
@@ -68,7 +69,9 @@ Browse, and HTML pages. [`nasa.json`](nasa.json) is a complete working example.
 | `description` | – | Shown before installing. |
 | `type` | – | `"json"` (an API) or `"html"` (web pages). Default `"json"`. |
 | `baseUrl` | ✔ | `https://…`. Relative request URLs are resolved against it. |
-| `hosts` | – | Other hosts the extension may request, e.g. a CDN serving the API's JSON. Media URLs (videos and pictures) don't need listing. |
+| `hosts` | – | No longer needed: requests may go to any web host (e.g. a CDN serving the API's JSON). Kept for older files. |
+| `robots` | – | `false` ignores the site's robots.txt. Use it for your own site when robots.txt is only there to keep search engines out. Default `true`. See [section 11](#11-robotstxt-pacing-and-hosts). |
+| `login` | – | Lets people log in to the site. See [section 10](#10-logging-in). |
 | `minIntervalMs` | – | The shortest gap between two requests to the site. Minimum 250, default 1000. Use 2000 or more for HTML sites. |
 | `locked` | – | `true` (the default) means switching to this source needs the source PIN. Set `false` for family-friendly sources. |
 | `followCreators` | – | Whether creators can be followed. Default `true`. |
@@ -99,7 +102,7 @@ Every request (feeds, `groups.list`, `groups.search`, `browse.threads`) has the 
 }
 ```
 
-* `url` can be relative to `baseUrl`, or absolute on `baseUrl`'s host or a host in `hosts`.
+* `url` can be relative to `baseUrl`, or an absolute `https://` address on any host.
   Placeholders are URL-encoded. They are `{page}`, `{cursor}`, `{group}`, `{creator}`, `{query}` and `{sort}`.
 * `items` finds the list of results. For JSON it's a [path](#5-reading-json-type-json). For HTML it's a CSS selector matching one element per result.
 * `fields` maps each result to what the app needs; see the next section.
@@ -167,7 +170,7 @@ A missing key, a `null`, or an index out of range gives "missing". `items` can p
 
 Only server-rendered HTML can be read: the app doesn't run JavaScript. If the content is missing from **View source** in a browser, look for the site's JSON API instead (browser dev tools → Network).
 
-Pages must be `text/html`, at most 5 MB. Redirects are followed (up to 5), and every hop is checked against robots.txt.
+Pages must be `text/html`, at most 5 MB. Redirects are followed (up to 5), and every hop is checked against robots.txt (unless `"robots": false`).
 
 ## 7. Paging
 
@@ -223,19 +226,94 @@ For forums, add `browse.threads`. Browse then becomes **groups → threads → g
 
 A thread opens the **`creator` feed** with `{creator}` = the thread id, so `feeds.creator` must load one thread's media. Set `"creatorNoun": "thread"` so the app calls it that. A group page in Browse also starts with an "▶ Everything in …" tile (the `group` feed), if you defined one.
 
-## 10. Being a good guest
+## 10. Logging in
 
-The app does this for every extension; you can't turn it off:
+For sites with accounts, add `login`. When someone switches to the source and isn't logged in,
+the app asks them to log in. It also asks when the app starts on that source. **Menu → 🔑** shows
+who is logged in and logs out. Never put a username, password or key in the file: it's public.
 
-* **robots.txt is obeyed.** Pages the site disallows for apps are refused, with a message. A `Crawl-delay` is honoured if it is longer than `minIntervalMs`.
-* **Pacing.** At most one request per `minIntervalMs` to the site.
-* **Fixed hosts.** Requests only go to `baseUrl`'s host and `hosts`.
-* **Logins and keys.** None are supported. Don't use sites that need an account, block apps, or forbid this in their terms.
-* Prefer an official API (`"type": "json"`) to scraping pages.
+### Username and password (`"type": "form"`)
+
+The app shows a username and password box. It sends what's typed to `url` the way the site's
+own login form would. The password goes only to the site, over https, and is never saved; the
+site's cookies and/or token are saved instead.
+
+```json
+"login": {
+  "type": "form",
+  "url": "/login/login",
+  "body": "form",
+  "prefetch": { "url": "/login/", "fields": { "_xfToken": "input[name=_xfToken]@value" } },
+  "fields": { "login": "{username}", "password": "{password}", "remember": "=1" },
+  "cookie": "xf_user",
+  "error": ".blockMessage--error",
+  "loggedOutWhen": "form#login-form",
+  "usernameLabel": "Email or username",
+  "message": "Use your forum account."
+}
+```
+
+| Key | What it does |
+|---|---|
+| `url` ✔ | Where the login is sent (POST). Copy the form's `action`, or find it in the browser dev tools → Network while logging in. |
+| `body` | `"form"` (normal web forms, the default) or `"json"` (APIs). |
+| `fields` ✔ | The body. `{username}` and `{password}` are replaced; a value starting with `=` is a fixed text. |
+| `prefetch` | A page loaded first, to copy hidden values such as a CSRF token into the body. Each entry is name → selector (HTML) or JSON path. Prefetched values can also be used as `{name}`. |
+| `token` | JSON path to a token in the login response, e.g. `"data.access_token"`. |
+| `headers` | Headers sent with every request once logged in, e.g. `{"Authorization": "Bearer {token}"}`. |
+| `cookie` | The cookie the site sets once you're logged in. Without it, the login has failed. |
+| `error` | A selector or JSON path that, if present in the login response, means it failed. Its text is shown. |
+
+Cookies the site sets are kept and sent with every request to it, like a browser does.
+
+### The site's own login page (`"type": "web"`)
+
+Some logins need more than a username and password: captchas, two-step codes, or "log in with
+Google". For those, `"type": "web"` opens the site's login page inside the app, and the person
+logs in there with the remote. The app watches the page and closes it once logged in, keeping the site's cookies.
+
+```json
+"login": {
+  "type": "web",
+  "url": "/login",
+  "doneUrl": "^https://example\\.org/(?!login)",
+  "cookie": "session_id"
+}
+```
+
+* `doneUrl` is a regex for the page address after a successful login.
+* `cookie` is the cookie that proves it.
+* Give either one, or both (then both must match).
+* Make sure `doneUrl` doesn't also match the login page itself.
+
+### For both types
+
+| Key | What it does |
+|---|---|
+| `loggedOutWhen` | A selector or JSON path that, if found in a feed's response, means the login has expired (e.g. the site shows its login form instead). The app asks to log in again. A 401 or 403 from the site does the same. |
+| `optional` | `true`: the site works without an account. The login is offered in the menu but not asked for. Default `false`. |
+| `usernameLabel`, `passwordLabel`, `message` | Text for the login screen. |
+
+## 11. robots.txt, pacing and hosts
+
+* **robots.txt** is obeyed unless the file says `"robots": false`. When obeyed, pages the site disallows are refused with a message, and a `Crawl-delay` longer than `minIntervalMs` is honoured.
+  * robots.txt is written for search-engine crawlers. If it's your site and it's only there to keep Google out, either set `"robots": false` or let this app in with your robots.txt:
+
+    ```text
+    User-agent: surfwhack
+    Allow: /
+
+    User-agent: *
+    Disallow: /
+    ```
+
+* **Pacing.** At most one request per `minIntervalMs` to the site, always.
+* **Hosts.** Requests can go to any web host, so a site spread over several domains or a CDN works.
+* Prefer an official API (`"type": "json"`) to scraping pages. Only use sites you're allowed to read this way.
 
 Extensions that point at sites hosting leaked, stolen or non-consensual material won't be accepted into this folder.
 
-## 11. Testing your file
+## 12. Testing your file
 
 1. Check it's valid JSON: `python3 -m json.tool extensions/mysite.json`.
 2. Try each URL in a browser with the placeholders filled in. Check the items path or selector against what comes back. For HTML, use the browser console: `document.querySelectorAll("li.thread")`.
@@ -243,7 +321,7 @@ Extensions that point at sites hosting leaked, stolen or non-consensual material
 4. Install it and try Explore, a group, a creator, search and Browse.
 5. Changed something? Raise `"version"`, push, and use **Update** in the app.
 
-## 12. Full HTML example
+## 13. Full HTML example
 
 A made-up forum, to show every HTML feature together:
 

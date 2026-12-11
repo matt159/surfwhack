@@ -31,7 +31,8 @@ data class HtmlLink(val url: String, val text: String)
  * - **Polite pacing.** One request at a time, at least [minIntervalMs] apart, or the site's
  *   Crawl-delay if that's longer. robots.txt requests count too.
  * - **Stays on the site.** Only [baseUrl]'s host and [extraHosts] are fetched (redirects
- *   included), so a stray link can't send it elsewhere.
+ *   included), so a stray link can't send it elsewhere — unless [anyHost] is set, for sites
+ *   spread over several domains (every host's robots.txt is still obeyed).
  * - Readable errors (as [ApiException]) and warnings in the log under [JsonClient.TAG].
  *
  * Pages are parsed with Jsoup; [links] and [nextPageUrl] help read them, and [page] turns a
@@ -44,6 +45,11 @@ class HtmlClient(
     private val minIntervalMs: Long = 2_000,
     private val extraHosts: Set<String> = emptySet(),
     private val maxPageBytes: Int = 5 * 1024 * 1024,
+    private val anyHost: Boolean = false,
+    /** Extra headers worked out per request, e.g. a login token. */
+    private val headers: () -> Map<String, String> = { emptyMap() },
+    /** false: robots.txt isn't read (e.g. the user's own site, whose robots.txt is only meant for search engines). */
+    private val obeyRobots: Boolean = true,
 ) {
     private val base: HttpUrl = baseUrl.toHttpUrl()
     /** Redirects are followed by hand, so each hop is checked against hosts and robots.txt. */
@@ -60,14 +66,14 @@ class HtmlClient(
     }
 
     private fun isAllowedHost(url: HttpUrl) =
-        (url.scheme == "https" || url.scheme == "http") && (url.host == base.host || url.host in extraHosts)
+        (url.scheme == "https" || url.scheme == "http") && (anyHost || url.host == base.host || url.host in extraHosts)
 
     /** Downloads and parses a page. Throws [ApiException] if robots.txt forbids it or it fails. */
     suspend fun document(pathOrUrl: String, params: Map<String, String?> = emptyMap()): Document {
         var url = resolve(pathOrUrl, params)
         return gate.withLock {
             repeat(MAX_REDIRECTS + 1) {
-                val robots = robotsFor(url)
+                val robots = if (obeyRobots) robotsFor(url) else RobotsTxt.ALLOW_ALL
                 val pathAndQuery = url.encodedPath + (url.encodedQuery?.let { "?$it" } ?: "")
                 if (!robots.isAllowed(pathAndQuery)) {
                     Log.w(JsonClient.TAG, "$siteName: robots.txt disallows $pathAndQuery")
@@ -153,7 +159,9 @@ class HtmlClient(
     /** Called with [gate] held. */
     private suspend fun fetchPage(url: HttpUrl): Fetched = try {
         withContext(Dispatchers.IO) {
-            client.newCall(Request.Builder().url(url).header("Accept", "text/html,application/xhtml+xml").build()).execute().use { r ->
+            val req = Request.Builder().url(url).header("Accept", "text/html,application/xhtml+xml")
+                .apply { headers().forEach { (k, v) -> header(k, v) } }.build()
+            client.newCall(req).execute().use { r ->
                 if (r.isRedirect) {
                     val to = r.header("Location")?.let { url.resolve(it) }
                         ?: throw ApiException("$siteName sent a broken redirect")
@@ -173,7 +181,8 @@ class HtmlClient(
                                 (r.header("Retry-After")?.let { " (try again in ${it}s)" } ?: "") + ". Press OK to retry later."
                             in 500..599 -> "$siteName is having problems (${r.code}). Try again later."
                             else -> "$siteName error ${r.code}"
-                        }
+                        },
+                        r.code,
                     )
                 }
                 val type = r.header("Content-Type").orEmpty().lowercase()

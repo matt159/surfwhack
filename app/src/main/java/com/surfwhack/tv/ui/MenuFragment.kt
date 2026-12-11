@@ -49,6 +49,7 @@ class MenuFragment : Fragment(), KeyHandler {
             if (next == prefs.provider) main.toast("No other sources are on (Menu → Manage sources)")
             else main.switchProvider(next)
         }
+        add({ main.accountLabel() }) { main.openAccount() }
         add({ "🏠  Explore" }) { main.closeMenu(); main.showHome() }
         add({ "🧭  Browse ${prefs.provider.label}" }) { main.openNavigatorHome() }
         add({ main.app.providers[prefs.provider].browseMenuLabel }) { main.openBrowse() }
@@ -150,6 +151,7 @@ class MenuFragment : Fragment(), KeyHandler {
             isFocusable = true
             isClickable = true
             text = label()
+            visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
             setOnClickListener {
                 lastClicked = this
                 onClick()
@@ -175,7 +177,11 @@ class MenuFragment : Fragment(), KeyHandler {
 
     fun refresh() {
         if (view == null) return
-        rows.forEach { (tv, label) -> tv.text = label() }
+        rows.forEach { (tv, label) ->
+            tv.text = label()
+            // Rows with nothing to say (e.g. no account for this source) are hidden.
+            tv.visibility = if (tv.text.isEmpty()) View.GONE else View.VISIBLE
+        }
     }
 
     private fun showHelp() {

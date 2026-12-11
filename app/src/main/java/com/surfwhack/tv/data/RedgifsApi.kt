@@ -11,7 +11,8 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.URLEncoder
 
-class ApiException(message: String) : IOException(message)
+/** A failure with a message fit to show. [status] is the HTTP status when a site refused (0 otherwise). */
+class ApiException(message: String, val status: Int = 0) : IOException(message)
 
 class Page<T>(val items: List<T>, val nextPage: Int?)
 

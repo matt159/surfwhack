@@ -12,6 +12,13 @@ import androidx.lifecycle.lifecycleScope
 import com.surfwhack.tv.data.ProviderId
 import com.surfwhack.tv.data.ExtensionException
 import com.surfwhack.tv.data.ExtensionSpec
+import com.surfwhack.tv.data.ExtensionProvider
+import com.surfwhack.tv.data.ApiException
+import com.surfwhack.tv.data.LoginSpec
+import android.text.InputType
+import android.widget.EditText
+import android.widget.LinearLayout
+import androidx.activity.result.contract.ActivityResultContracts
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import com.surfwhack.tv.data.Updater
 import kotlinx.coroutines.CancellationException
@@ -60,6 +67,22 @@ class MainActivity : FragmentActivity() {
     private var locked = false
     /** Ask for the passcode on the next onStart (app opened, or brought back from the background). */
     private var lockOnStart = true
+    /** On a new start: ask for the current source's login (if it wants one) once unlocked. */
+    private var loginCheckPending = false
+    /** The login web page is open: coming back isn't a new session. */
+    private var inLoginPage = false
+    private var webLoginFor: ExtensionProvider? = null
+    private val webLogin = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        inLoginPage = false
+        val p = webLoginFor ?: return@registerForActivityResult
+        webLoginFor = null
+        val urls = r.data?.getStringArrayExtra(LoginActivity.EXTRA_URLS)
+        val cookies = r.data?.getStringArrayExtra(LoginActivity.EXTRA_COOKIES)
+        if (r.resultCode == RESULT_OK && urls != null && cookies != null) {
+            p.webLoginDone(urls.indices.associate { urls[it] to cookies.getOrElse(it) { "" } }.filterValues { it.isNotBlank() }, "")
+            loggedIn(p)
+        } else toast("Not logged in to ${p.spec.name}")
+    }
     /** Quick hide / sleep timer: black screen, nothing playing. */
     private var blanked = false
 
@@ -76,6 +99,7 @@ class MainActivity : FragmentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (savedInstanceState == null) {
             app.providerLock.endSession()
+            loginCheckPending = true
             showHome()
             resumeLastSession()
         }
@@ -114,6 +138,7 @@ class MainActivity : FragmentActivity() {
         // No player while locked, so nothing plays behind the passcode screen.
         if (!locked) ensurePlayer()
         super.onStart()
+        if (!locked) maybeAskLogin()
         if (relock) {
             // Drop anything from the locked source that's loaded or on screen.
             app.feeds.resetAll()
@@ -230,6 +255,7 @@ class MainActivity : FragmentActivity() {
         val top = fm.findFragmentById(R.id.overlay) ?: fm.findFragmentById(R.id.content)
         (top as? KeyHandler)?.restoreFocus()
         maybeCheckForUpdate()
+        maybeAskLogin()
     }
 
     /** Menu → Source. Locked sources need the source PIN, once per session (up to 30 min). */
@@ -248,6 +274,113 @@ class MainActivity : FragmentActivity() {
         app.feeds.reset(FeedSource.Favourites)
         app.feeds.reset(FeedSource.History)
         toast("Source: ${target.label}")
+        (fm.findFragmentById(R.id.overlay) as? MenuFragment)?.refresh()
+        // A source with accounts: log in now if not already.
+        (app.providers[target] as? ExtensionProvider)?.takeIf { it.wantsLogin }?.let { showLogin(it) }
+    }
+
+    // ---- extension logins -------------------------------------------------------------------
+
+    private val currentExtension get() = app.providers[app.prefs.provider] as? ExtensionProvider
+
+    private fun maybeAskLogin() {
+        if (!loginCheckPending) return
+        loginCheckPending = false
+        currentExtension?.takeIf { it.wantsLogin }?.let { showLogin(it) }
+    }
+
+    /** Menu row for the current source's account, or "" (hidden) if it has none. */
+    fun accountLabel(): String {
+        val p = currentExtension?.takeIf { it.hasLogin } ?: return ""
+        return if (p.isLoggedIn) "🔑  ${p.spec.name}: ${p.username?.takeIf { it.isNotBlank() } ?: "logged in"} (log out)"
+        else "🔑  Log in to ${p.spec.name}"
+    }
+
+    fun openAccount() {
+        val p = currentExtension?.takeIf { it.hasLogin } ?: return
+        if (!p.isLoggedIn) { showLogin(p); return }
+        AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle("Log out of ${p.spec.name}?")
+            .setPositiveButton("Log out") { _, _ ->
+                p.logOut()
+                resetFeedsFor(p)
+                toast("Logged out of ${p.spec.name}")
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    /** Asks for [p]'s login: a username/password box, or the site's own login page. */
+    fun showLogin(p: ExtensionProvider, username: String = "") {
+        val login = p.spec.login ?: return
+        if (login.type == LoginSpec.Type.WEB) {
+            AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("Log in to ${p.spec.name}")
+                .setMessage(login.message.ifBlank { "${p.spec.name}'s login page will open. Log in there and you'll come straight back." })
+                .setPositiveButton("Open login page") { _, _ ->
+                    webLoginFor = p
+                    inLoginPage = true
+                    webLogin.launch(LoginActivity.intent(this, p.spec, login))
+                }
+                .setNegativeButton("Not now", null)
+                .show()
+            return
+        }
+        val pad = (16 * resources.displayMetrics.density).toInt()
+        val user = EditText(this).apply {
+            hint = login.usernameLabel
+            isSingleLine = true
+            setText(username)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+        }
+        val pass = EditText(this).apply {
+            hint = login.passwordLabel
+            isSingleLine = true
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, 0, pad, 0)
+            addView(user)
+            addView(pass)
+        }
+        val host = p.spec.baseUrl.toHttpUrlOrNull()?.host ?: p.spec.name
+        AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle("Log in to ${p.spec.name}")
+            .setMessage((login.message.ifBlank { "" } + "\nYour password is sent only to $host and isn't saved.").trim())
+            .setView(box)
+            .setPositiveButton("Log in") { _, _ ->
+                val u = user.text.toString().trim()
+                val pw = pass.text.toString()
+                if (u.isEmpty() || pw.isEmpty()) { toast("Enter your ${login.usernameLabel.lowercase()} and ${login.passwordLabel.lowercase()}"); showLogin(p, u); return@setPositiveButton }
+                toast("Logging in to ${p.spec.name}…")
+                lifecycleScope.launch {
+                    try {
+                        p.logIn(u, pw)
+                        loggedIn(p)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: ApiException) {
+                        toast(e.message ?: "Login failed")
+                        showLogin(p, u)
+                    }
+                }
+            }
+            .setNegativeButton("Not now", null)
+            .show()
+        (if (username.isEmpty()) user else pass).requestFocus()
+    }
+
+    private fun loggedIn(p: ExtensionProvider) {
+        toast("Logged in to ${p.spec.name}")
+        resetFeedsFor(p)
+    }
+
+    /** Reloads what's on screen for [p] after logging in or out. */
+    private fun resetFeedsFor(p: ExtensionProvider) {
+        if (app.prefs.provider == p.id) app.feeds.reset(FeedSource.Explore)
+        app.feeds.reset(FeedSource.Favourites)
+        app.feeds.reset(FeedSource.History)
         (fm.findFragmentById(R.id.overlay) as? MenuFragment)?.refresh()
     }
 
@@ -343,14 +476,16 @@ class MainActivity : FragmentActivity() {
                 if (spec.description.isNotBlank()) append(spec.description).append("\n\n")
                 append("Site: ").append(host).append("  ·  ").append(if (spec.type == ExtensionSpec.Type.JSON) "API (JSON)" else "web pages (HTML)")
                 append("\n").append(if (spec.locked) "Needs the source PIN" else "No PIN needed")
-                append("\nObeys the site's robots.txt and asks at most once every ${spec.minIntervalMs / 1000.0}s.")
+                if (spec.login != null) append("\nHas a login (").append(if (spec.login.type == LoginSpec.Type.WEB) "the site's login page" else "username and password").append(")")
+                append("\n").append(if (spec.obeyRobots) "Obeys the site's robots.txt" else "Ignores robots.txt")
+                append(" and asks at most once every ${spec.minIntervalMs / 1000.0}s.")
             })
             .setNegativeButton("Close", null)
         if (text != null) b.setPositiveButton(if (installed) "Reinstall / update" else "Install") { _, _ ->
             try {
                 val s = app.extensions.install(text, app.providers)
                 app.prefs.disabledProviders = app.prefs.disabledProviders - s.id
-                toast("Installed ${s.name} — it's in Menu → Source")
+                toast("Installed ${s.name} — it's in Menu → Source" + if (s.login != null) " (you'll be asked to log in)" else "")
                 (fm.findFragmentById(R.id.overlay) as? MenuFragment)?.refresh()
             } catch (e: ExtensionException) {
                 toast("Couldn't install ${spec.name}: ${e.message}")
@@ -382,7 +517,7 @@ class MainActivity : FragmentActivity() {
     override fun onStop() {
         super.onStop()
         // Coming back to the app later counts as opening it again.
-        if (!isChangingConfigurations) lockOnStart = true
+        if (!isChangingConfigurations && !inLoginPage) lockOnStart = true
         handler.removeCallbacks(idleCheck)
         // Leaving the app ends a quick hide; the passcode (if any) guards the way back in.
         if (blanked && !isChangingConfigurations) {

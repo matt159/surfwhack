@@ -7,7 +7,6 @@
   "description": "Public-domain photos and videos from the NASA Image and Video Library (images.nasa.gov). Topics, NASA centres and search.",
   "type": "json",
   "baseUrl": "https://images-api.nasa.gov",
-  "hosts": ["images-assets.nasa.gov"],
   "minIntervalMs": 1000,
   "locked": false,
   "followCreators": true,

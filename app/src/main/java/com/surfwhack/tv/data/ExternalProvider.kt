@@ -55,6 +55,10 @@ class JsonClient(
     private val extraHosts: Set<String> = emptySet(),
     /** If set, robots.txt is checked (and its Crawl-delay kept) before every request. */
     private val robots: RobotsGate? = null,
+    /** Absolute URLs may point at any web host, not just [extraHosts] (each still obeys its robots.txt). */
+    private val anyHost: Boolean = false,
+    /** Headers worked out per request, e.g. a login token. */
+    private val dynamicHeaders: () -> Map<String, String> = { emptyMap() },
 ) {
     private val baseHost = baseUrl.toHttpUrl().host
 
@@ -87,7 +91,7 @@ class JsonClient(
     private suspend fun get(path: String, params: Map<String, String?>): String = gate.withLock {
         // Absolute URLs (e.g. a "next page" link) must stay on the allowed hosts.
         val target = if (path.startsWith("http://") || path.startsWith("https://")) path.toHttpUrl().also {
-            if (it.host != baseHost && it.host !in extraHosts) throw ApiException("$siteName: ${it.host} isn't part of this site")
+            if (!anyHost && it.host != baseHost && it.host !in extraHosts) throw ApiException("$siteName: ${it.host} isn't part of this site")
         } else (baseUrl.trimEnd('/') + "/" + path.trimStart('/')).toHttpUrl()
         val url = target.newBuilder().apply {
             params.forEach { (k, v) -> if (v != null) addQueryParameter(k, v) }
@@ -97,7 +101,7 @@ class JsonClient(
         if (wait > 0) delay(wait)
         try {
             withContext(Dispatchers.IO) {
-                val req = Request.Builder().url(url).apply { headers.forEach { (k, v) -> header(k, v) } }.build()
+                val req = Request.Builder().url(url).apply { (headers + dynamicHeaders()).forEach { (k, v) -> header(k, v) } }.build()
                 http.newCall(req).execute().use { r ->
                     if (!r.isSuccessful) {
                         Log.w(TAG, "$siteName ${url.encodedPath}: HTTP ${r.code}")
@@ -109,7 +113,8 @@ class JsonClient(
                                     (r.header("Retry-After")?.let { " (try again in ${it}s)" } ?: "") + ". Press OK to retry later."
                                 in 500..599 -> "$siteName is having problems (${r.code}). Try again later."
                                 else -> "$siteName error ${r.code}"
-                            }
+                            },
+                            r.code,
                         )
                     }
                     r.body?.string() ?: throw ApiException("$siteName sent nothing")
