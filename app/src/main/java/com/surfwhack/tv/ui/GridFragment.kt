@@ -227,7 +227,9 @@ class GridFragment : Fragment(), KeyHandler, Feed.Listener {
             }
             holder.itemView.setOnLongClickListener { showActions(holder.bindingAdapterPosition); true }
             holder.itemView.setOnFocusChangeListener { _, has ->
-                if (has) {
+                // Only while the grid is the live screen: when it's torn down behind the viewer,
+                // focus briefly jumps to another tile and must not move the shared position.
+                if (has && isResumed) {
                     val p = holder.bindingAdapterPosition
                     if (p != RecyclerView.NO_POSITION) { feed.position = p; feed.ensureAhead(p, SPAN * 4) }
                 }
