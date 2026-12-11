@@ -21,6 +21,9 @@ import com.surfwhack.tv.data.FourChanApi
 import com.surfwhack.tv.data.ProviderLock
 import com.surfwhack.tv.data.Providers
 import com.surfwhack.tv.data.RedditApi
+import com.surfwhack.tv.data.RedditProvider
+import com.surfwhack.tv.data.RedgifsProvider
+import com.surfwhack.tv.data.FourChanProvider
 import com.surfwhack.tv.data.Updater
 import com.surfwhack.tv.data.History
 import com.surfwhack.tv.data.VideoPreloader
@@ -77,7 +80,14 @@ class App : Application(), ImageLoaderFactory {
             .build()
         redgifs = RedgifsApi(http)
         history = History(filesDir, appScope)
-        providers = Providers(redgifs, FourChanApi(http), RedditApi(http, redgifs))
+        // Every source, in Source-switcher order. Add new ones (see ExternalProvider.kt) here.
+        providers = Providers(
+            listOf(
+                RedgifsProvider(redgifs),
+                FourChanProvider(FourChanApi(http)),
+                RedditProvider(RedditApi(http, redgifs)),
+            )
+        )
         providerLock = ProviderLock(prefs)
         feeds = FeedStore(providers, providerLock, prefs, history, appScope)
     }

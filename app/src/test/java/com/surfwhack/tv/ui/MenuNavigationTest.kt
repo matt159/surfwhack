@@ -84,3 +84,30 @@ class SourcePinTest {
         assertFalse(a.isFinishing)
     }
 }
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [28])
+class SourceSwitcherTest {
+    private fun idle() = shadowOf(Looper.getMainLooper()).idle()
+
+    @Test
+    fun switcherSkipsTurnedOffSources() {
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        idle()
+        assertTrue(a.nextProvider() == com.surfwhack.tv.data.ProviderId.FOURCHAN)
+        a.app.prefs.disabledProviders = setOf(com.surfwhack.tv.data.ProviderId.FOURCHAN.name)
+        assertTrue(a.nextProvider() == com.surfwhack.tv.data.ProviderId.REDDIT)
+        // Switching to a turned-off source does nothing.
+        a.switchProvider(com.surfwhack.tv.data.ProviderId.FOURCHAN); idle()
+        assertTrue(a.supportFragmentManager.findFragmentById(R.id.lock) == null)
+        assertTrue(a.app.prefs.provider == com.surfwhack.tv.data.ProviderId.REDGIFS)
+    }
+
+    @Test
+    fun manageSourcesAsksForPinFirst() {
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        idle()
+        a.openSourceManager(); idle()
+        assertTrue(a.supportFragmentManager.findFragmentById(R.id.lock) is PasscodeFragment)
+    }
+}

@@ -78,8 +78,12 @@ class Feed(
         val all = streams ?: buildStreams().also { streams = it }
         if (all.isEmpty()) {
             endReached = true
+            val p = providers[prefs.provider]
             error = if (prefs.provider == ProviderId.REDDIT) "You aren't following any subreddits or users yet.\n" +
                 "Open the menu (◀) → Subreddits to follow some, or turn off \"Following only\"."
+            else if (prefs.provider != ProviderId.REDGIFS && prefs.provider != ProviderId.FOURCHAN)
+                "You aren't following anything on ${p.id.label} yet.\n" +
+                "Open the menu (◀) → ${p.browseTitle} to follow some ${p.groupNoun}s, or turn off \"Following only\"."
             else if (prefs.provider == ProviderId.FOURCHAN) "You aren't following any 4chan boards yet.\n" +
                 "Open the menu (◀) → Boards to follow some, or turn off \"Following only\"."
             else "You aren't following any niches or creators yet.\n" +
@@ -145,6 +149,7 @@ class Feed(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                android.util.Log.w(JsonClient.TAG, "Feed ${source.id} failed", e)
                 error = e.message ?: "Couldn't load"
             } finally {
                 job = null

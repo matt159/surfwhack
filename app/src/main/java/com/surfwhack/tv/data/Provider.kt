@@ -28,6 +28,18 @@ interface Provider {
     val canFollowCreators: Boolean
     val hasCreatorSearch: Boolean
 
+    // Wording for the menu, browse page and viewer. The defaults suit most sites.
+    /** Menu row that opens the browse page. */
+    val browseMenuLabel: String get() = "📂  $browseTitle"
+    /** Heading above [featuredGroups] on the browse page. */
+    val featuredTitle: String get() = "Popular ${groupNoun}s"
+    /** Second line of the browse page's "search" row. */
+    val searchHint: String get() = "Posts whose title matches"
+    /** Title of the viewer's list of a clip's groups. */
+    val groupDialogTitle: String get() = groupNoun.replaceFirstChar { it.uppercase() }
+    /** Viewer button that lists the clip's groups ([first] is the first one). */
+    fun groupButtonLabel(first: String): String = id.groupLabel(first) + "…"
+
     /**
      * Streams for a remote feed. [followed] is this provider's follow list. Returns an empty
      * list when Explore is following-only and nothing is followed.
@@ -48,6 +60,11 @@ class RedgifsProvider(private val api: RedgifsApi) : Provider {
     override val browseTitle = "Niches & creators"
     override val canFollowCreators = true
     override val hasCreatorSearch = true
+    override val browseMenuLabel = "#  Niches & creators"
+    override val featuredTitle = "Trending niches"
+    override val searchHint = "Clips whose tags or description match"
+    override val groupDialogTitle = "Niches"
+    override fun groupButtonLabel(first: String) = "# Niches…"
 
     override fun streams(source: FeedSource, prefs: Prefs, followed: List<Followable>): List<MediaStream> {
         val sort = prefs.sort
@@ -89,15 +106,29 @@ class RedgifsProvider(private val api: RedgifsApi) : Provider {
     override suspend fun searchCreators(query: String) = api.searchCreators(query, 1).items
 }
 
-/** All providers by id. */
-class Providers(redgifs: RedgifsApi, fourChan: FourChanApi, reddit: RedditApi) {
-    private val map: Map<ProviderId, Provider> = mapOf(
-        ProviderId.REDGIFS to RedgifsProvider(redgifs),
-        ProviderId.FOURCHAN to FourChanProvider(fourChan),
-        ProviderId.REDDIT to RedditProvider(reddit),
-    )
+/**
+ * Every source the app has, by id. Built once in [com.surfwhack.tv.App]; adding a source is
+ * one more entry in that list. Redgifs must be included: it's the default.
+ */
+class Providers(all: List<Provider>) {
+    private val map: Map<ProviderId, Provider> = LinkedHashMap<ProviderId, Provider>().apply {
+        all.forEach { p ->
+            require(p.id !in this) { "Two providers for ${p.id}" }
+            put(p.id, p)
+        }
+        require(ProviderId.REDGIFS in this) { "Redgifs provider is required" }
+    }
 
-    operator fun get(id: ProviderId): Provider = map.getValue(id)
+    /** In [ProviderId] registration order. */
+    val all: List<Provider> get() = ProviderId.entries.mapNotNull { map[it] }
+
+    /** The provider for [id]; Redgifs if the app has none for it (e.g. data from an old build). */
+    operator fun get(id: ProviderId): Provider = map[id] ?: map.getValue(ProviderId.REDGIFS)
+
+    fun has(id: ProviderId) = id in map
+
+    /** The sources turned on in Menu → Manage sources, in Source-switcher order. */
+    fun enabled(prefs: Prefs): List<Provider> = all.filter { prefs.isProviderEnabled(it.id) }
 
     /** Which provider a feed belongs to (Explore follows the menu setting). */
     fun of(source: FeedSource, prefs: Prefs): Provider = get(

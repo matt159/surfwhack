@@ -16,8 +16,8 @@ class ProviderLock(private val prefs: Prefs) {
 
     fun unlock() { unlockedAt = SystemClock.elapsedRealtime() }
 
-    /** Whether [p]'s clips may be shown (e.g. in Favourites and History). */
-    fun canSee(p: ProviderId) = p == ProviderId.REDGIFS || prefs.provider == p || isUnlocked
+    /** Whether [p]'s clips may be shown (e.g. in Favourites and History). Off sources never are. */
+    fun canSee(p: ProviderId) = prefs.isProviderEnabled(p) && (!p.locked || prefs.provider == p || isUnlocked)
 
     /** New session: lock again and go back to Redgifs. True if anything was unlocked. */
     fun endSession(): Boolean {

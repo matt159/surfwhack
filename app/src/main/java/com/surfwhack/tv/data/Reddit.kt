@@ -263,6 +263,9 @@ class RedditProvider(private val api: RedditApi) : Provider {
     override val browseTitle = "Subreddits"
     override val canFollowCreators = true
     override val hasCreatorSearch = false
+    override val browseMenuLabel = "👽  Subreddits"
+    override val searchHint = "Posts across Reddit whose title matches"
+    override val groupDialogTitle = "Subreddit"
 
     /** Page numbers → Reddit's "after" cursors, per stream. */
     private fun cursorStream(load: suspend (after: String?) -> RedditApi.Listing<MediaItem>): MediaStream {

@@ -15,8 +15,15 @@ class Prefs(context: Context) {
     /** Explore page shows only followed niches & creators. */
     /** Which site Explore and the browse page use. */
     var provider: ProviderId
-        get() = runCatching { ProviderId.valueOf(sp.getString("provider", null) ?: "") }.getOrDefault(ProviderId.REDGIFS)
+        get() = ProviderId.find(sp.getString("provider", null) ?: "")?.takeIf { isProviderEnabled(it) } ?: ProviderId.REDGIFS
         set(v) = sp.edit().putString("provider", v.name).apply()
+
+    /** Sources turned off in Menu → Manage sources (by [ProviderId.name]). Redgifs can't be. */
+    var disabledProviders: Set<String>
+        get() = sp.getStringSet("disabledProviders", null)?.toSet() ?: emptySet()
+        set(v) = sp.edit().putStringSet("disabledProviders", v - ProviderId.REDGIFS.name).apply()
+
+    fun isProviderEnabled(id: ProviderId) = id == ProviderId.REDGIFS || id.name !in disabledProviders
 
     var followingOnly: Boolean
         get() = sp.getBoolean("followingOnly", false)

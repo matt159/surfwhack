@@ -113,9 +113,10 @@ class PasscodeFragment : Fragment(), KeyHandler {
                         Mode.CHANGE -> { step = Step.ENTER_NEW; entered.clear(); render() }
                         Mode.PROVIDER -> {
                             main.app.providerLock.unlock()
-                            val target = ProviderId.valueOf(requireArguments().getString(ARG_TARGET)!!)
+                            val target = requireArguments().getString(ARG_TARGET)?.let { ProviderId.find(it) }
                             main.closePasscode()
-                            main.switchProvider(target)
+                            // No target: opened from Menu → Manage sources.
+                            if (target != null) main.switchProvider(target) else main.openSourceManager()
                         }
                         Mode.SET -> Unit
                     }
@@ -220,6 +221,9 @@ class PasscodeFragment : Fragment(), KeyHandler {
         }
 
         fun create(mode: Mode) = PasscodeFragment().apply { arguments = bundleOf(ARG_MODE to mode.name) }
+
+        /** Ask for the source PIN, then open Menu → Manage sources. */
+        fun forSourceManager() = PasscodeFragment().apply { arguments = bundleOf(ARG_MODE to Mode.PROVIDER.name) }
 
         /** Ask for the source PIN, then switch to [target]. */
         fun forProvider(target: ProviderId) = PasscodeFragment().apply {

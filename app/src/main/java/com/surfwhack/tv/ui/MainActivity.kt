@@ -84,7 +84,15 @@ class MainActivity : FragmentActivity() {
         if (!prefs.resume) return
         val last = app.history.last ?: return
         if (!app.providerLock.canSee(last.provider)) return
-        val source = prefs.lastSourceId?.let { FeedSource.fromId(it) } ?: FeedSource.Explore
+        var source = prefs.lastSourceId?.let { FeedSource.fromId(it) } ?: FeedSource.Explore
+        // Don't reopen a feed from a source that's locked or turned off.
+        val sourceProvider = when (val s = source) {
+            is FeedSource.Niche -> s.provider
+            is FeedSource.Creator -> s.provider
+            is FeedSource.Search -> s.provider
+            else -> null
+        }
+        if (sourceProvider != null && !app.providerLock.canSee(sourceProvider)) source = FeedSource.Explore
         if (source == FeedSource.Explore) {
             // Only bring the clip back if it's from the source Explore currently shows.
             if (last.provider == prefs.provider) app.feeds.get(FeedSource.Explore).pin(last)
@@ -221,9 +229,13 @@ class MainActivity : FragmentActivity() {
         maybeCheckForUpdate()
     }
 
-    /** Menu → Source. Anything but Redgifs needs the source PIN, once per session (up to 30 min). */
+    /** Menu → Source. Locked sources need the source PIN, once per session (up to 30 min). */
     fun switchProvider(target: ProviderId) {
-        if (target != ProviderId.REDGIFS && !app.providerLock.isUnlocked) {
+        if (!app.providers.has(target) || !app.prefs.isProviderEnabled(target)) {
+            toast("${target.label} is turned off (Menu → Manage sources)")
+            return
+        }
+        if (target.locked && !app.providerLock.isUnlocked) {
             fm.beginTransaction().replace(R.id.lock, PasscodeFragment.forProvider(target)).commitNow()
             return
         }
@@ -234,6 +246,43 @@ class MainActivity : FragmentActivity() {
         app.feeds.reset(FeedSource.History)
         toast("Source: ${target.label}")
         (fm.findFragmentById(R.id.overlay) as? MenuFragment)?.refresh()
+    }
+
+    /** The next source the Menu → Source row switches to (enabled ones only). */
+    fun nextProvider(): ProviderId {
+        val list = app.providers.enabled(app.prefs).map { it.id }
+        return list[(list.indexOf(app.prefs.provider) + 1) % list.size]
+    }
+
+    /**
+     * Menu → Manage sources: turn sources on or off. Behind the source PIN, since it names
+     * the locked sources.
+     */
+    fun openSourceManager() {
+        val optional = app.providers.all.filter { it.id != ProviderId.REDGIFS }
+        if (optional.isEmpty()) { toast("Redgifs is the only source"); return }
+        if (optional.any { it.id.locked } && !app.providerLock.isUnlocked) {
+            fm.beginTransaction().replace(R.id.lock, PasscodeFragment.forSourceManager()).commitNow()
+            return
+        }
+        val prefs = app.prefs
+        val checked = optional.map { prefs.isProviderEnabled(it.id) }.toBooleanArray()
+        AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle("Sources shown in Menu → Source")
+            .setMultiChoiceItems(optional.map { it.id.label + if (it.id.locked) "  (PIN)" else "" }.toTypedArray(), checked) { _, i, on ->
+                checked[i] = on
+            }
+            .setPositiveButton("Save") { _, _ ->
+                prefs.disabledProviders = optional.filterIndexed { i, _ -> !checked[i] }.mapTo(HashSet()) { it.id.name }
+                // The current source may have just been turned off: prefs.provider falls back to Redgifs.
+                app.feeds.reset(FeedSource.Explore)
+                app.feeds.reset(FeedSource.Favourites)
+                app.feeds.reset(FeedSource.History)
+                toast("Sources saved · now on ${prefs.provider.label}")
+                (fm.findFragmentById(R.id.overlay) as? MenuFragment)?.refresh()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     /** Settings: set, change or remove the passcode. */

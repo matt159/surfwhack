@@ -170,6 +170,11 @@ class FourChanProvider(private val api: FourChanApi) : Provider {
     override val browseTitle = "Boards"
     override val canFollowCreators = false // threads expire within hours
     override val hasCreatorSearch = false
+    override val browseMenuLabel = "📋  Boards"
+    override val featuredTitle = "Explore boards"
+    override val searchHint = "Threads whose subject or opening post match (followed boards, or /b/ /gif/ /hc/ /s/)"
+    override val groupDialogTitle = "Board"
+    override fun groupButtonLabel(first: String) = "Board /$first/…"
 
     /** Explore when not following-only. */
     private val defaultBoards = listOf("b", "gif", "hc", "s")

@@ -316,11 +316,7 @@ class ViewerFragment : Fragment(), KeyHandler, Feed.Listener {
         actStar.text = if (following) "★ Unfollow ${item.creatorDisplay}" else "☆ Follow ${item.creatorDisplay}"
         actStar.visibility = if (item.canFollowCreator) View.VISIBLE else View.GONE
         actSub.text = item.moreLabel
-        actNiches.text = when (item.provider) {
-            ProviderId.FOURCHAN -> "Board /${item.niches.firstOrNull().orEmpty()}/…"
-            ProviderId.REDDIT -> "r/${item.niches.firstOrNull().orEmpty()}…"
-            else -> "# Niches…"
-        }
+        actNiches.text = app.providers[item.provider].groupButtonLabel(item.niches.firstOrNull().orEmpty())
         actSub.visibility = if (onThisCreator) View.GONE else View.VISIBLE
         actNiches.visibility = if (item.niches.isEmpty()) View.GONE else View.VISIBLE
         actGrid.text = "▦ Grid view"
@@ -546,7 +542,7 @@ class ViewerFragment : Fragment(), KeyHandler, Feed.Listener {
         val item = current() ?: return
         val niches = item.niches.map { item.groupFollowable(it) }
         AlertDialog.Builder(requireContext(), android.R.style.Theme_Material_Dialog_Alert)
-            .setTitle(when (item.provider) { ProviderId.FOURCHAN -> "Board"; ProviderId.REDDIT -> "Subreddit"; else -> "Niches" })
+            .setTitle(app.providers[item.provider].groupDialogTitle)
             .setItems(niches.map { (if (app.prefs.isFollowed(it)) "★ " else "") + it.name }.toTypedArray()) { _, which ->
                 val n = niches[which]
                 val following = app.prefs.isFollowed(n)

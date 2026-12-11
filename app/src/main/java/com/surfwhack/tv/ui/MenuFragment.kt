@@ -45,10 +45,12 @@ class MenuFragment : Fragment(), KeyHandler {
 
         addSection("Browse")
         add({ "🌐  Source: ${prefs.provider.label}" }) {
-            main.switchProvider(ProviderId.entries[(prefs.provider.ordinal + 1) % ProviderId.entries.size])
+            val next = main.nextProvider()
+            if (next == prefs.provider) main.toast("No other sources are on (Menu → Manage sources)")
+            else main.switchProvider(next)
         }
         add({ "🏠  Explore" }) { main.closeMenu(); main.showHome() }
-        add({ when (prefs.provider) { ProviderId.FOURCHAN -> "📋  Boards"; ProviderId.REDDIT -> "👽  Subreddits"; else -> "#  Niches & creators" } }) { main.openBrowse() }
+        add({ main.app.providers[prefs.provider].browseMenuLabel }) { main.openBrowse() }
         add({ "♥  Favourites (${prefs.favourites.size})" }) { main.openFeed(FeedSource.Favourites) }
         add({ "🕘  History" }) { main.openFeed(FeedSource.History) }
 
@@ -111,6 +113,7 @@ class MenuFragment : Fragment(), KeyHandler {
             main.app.feeds.reset(FeedSource.Explore)
             main.toast("History cleared")
         }
+        add({ "🧩  Manage sources" }) { main.openSourceManager() }
         add({ "❔  Controls" }) { showHelp() }
         add({ "⬆  Check for updates (you have build ${main.app.updater.installedVersion})" }) { main.checkForUpdate(manual = true) }
         add({ "🔔  Check for updates on start: ${onOff(prefs.autoUpdateCheck)}" }) { prefs.autoUpdateCheck = !prefs.autoUpdateCheck }
