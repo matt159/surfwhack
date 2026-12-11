@@ -19,6 +19,7 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import com.surfwhack.tv.data.FeedStore
 import com.surfwhack.tv.data.FourChanApi
 import com.surfwhack.tv.data.Providers
+import com.surfwhack.tv.data.Updater
 import com.surfwhack.tv.data.History
 import com.surfwhack.tv.data.VideoPreloader
 import com.surfwhack.tv.data.Prefs
@@ -52,6 +53,7 @@ class App : Application(), ImageLoaderFactory {
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
     }
 
+    val updater by lazy { Updater(this, http) }
     val preloader by lazy { VideoPreloader(mediaDataSource, appScope) }
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 

@@ -1,6 +1,18 @@
 package com.surfwhack.tv.ui
 
+import android.app.AlertDialog
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
+import androidx.core.content.FileProvider
+import androidx.lifecycle.lifecycleScope
+import com.surfwhack.tv.data.Updater
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import java.io.File
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
@@ -86,7 +98,7 @@ class MainActivity : FragmentActivity() {
         // No player while locked, so nothing plays behind the passcode screen.
         if (!locked) ensurePlayer()
         super.onStart()
-        if (locked) showLock()
+        if (locked) showLock() else maybeCheckForUpdate()
         lastInteraction = android.os.SystemClock.elapsedRealtime()
         handler.post(idleCheck)
     }
@@ -195,6 +207,7 @@ class MainActivity : FragmentActivity() {
         ensurePlayer()
         val top = fm.findFragmentById(R.id.overlay) ?: fm.findFragmentById(R.id.content)
         (top as? KeyHandler)?.restoreFocus()
+        maybeCheckForUpdate()
     }
 
     /** Settings: set, change or remove the passcode. */
@@ -372,6 +385,115 @@ class MainActivity : FragmentActivity() {
             return true
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    // ---- updates ----------------------------------------------------------------------------
+
+    private var updateBusy = false
+    /** Downloaded APK waiting for the "install unknown apps" permission. */
+    private var pendingInstall: File? = null
+
+    /** On opening the app: look for a new build, at most every 6 hours. */
+    private fun maybeCheckForUpdate() {
+        val prefs = app.prefs
+        if (!prefs.autoUpdateCheck || updateBusy || blanked) return
+        val now = System.currentTimeMillis()
+        if (now - prefs.lastUpdateCheck < 6 * 3_600_000L) return
+        prefs.lastUpdateCheck = now
+        checkForUpdate(manual = false)
+    }
+
+    /** [manual]: from the menu, so report "up to date" and errors, and ignore "skip". */
+    fun checkForUpdate(manual: Boolean) {
+        if (updateBusy) return
+        updateBusy = true
+        if (manual) toast("Checking for updates…")
+        lifecycleScope.launch {
+            try {
+                val rel = app.updater.check()
+                when {
+                    rel == null -> if (manual) toast("Up to date (build ${app.updater.installedVersion})")
+                    !manual && rel.versionCode == app.prefs.skippedVersion -> {}
+                    locked || blanked -> {}
+                    else -> offerUpdate(rel)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (manual) toast(e.message ?: "Couldn't check for updates")
+            } finally {
+                updateBusy = false
+            }
+        }
+    }
+
+    private fun offerUpdate(rel: Updater.Release) {
+        AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle("Update available")
+            .setMessage("Build ${rel.versionCode} is out (you have build ${app.updater.installedVersion}).\n\n" +
+                "It downloads now, then Fire TV asks you to confirm the install. Your favourites and settings are kept.")
+            .setPositiveButton("Install") { _, _ -> downloadUpdate() }
+            .setNegativeButton("Later", null)
+            .setNeutralButton("Skip this build") { _, _ -> app.prefs.skippedVersion = rel.versionCode }
+            .show()
+    }
+
+    private fun downloadUpdate() {
+        if (updateBusy) return
+        updateBusy = true
+        stopPlayback()
+        toast("Downloading update…")
+        lifecycleScope.launch {
+            try {
+                val file = app.updater.download { pct -> toast("Downloading update… $pct%") }
+                install(file)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                toast(e.message ?: "Update download failed")
+            } finally {
+                updateBusy = false
+            }
+        }
+    }
+
+    private fun install(file: File) {
+        if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
+            // First time: SurfWhack has to be allowed to install apps.
+            pendingInstall = file
+            toast("Allow SurfWhack to install apps, then press ◀ to come back")
+            try {
+                startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+            } catch (e: ActivityNotFoundException) {
+                pendingInstall = null
+                AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                    .setTitle("Allow installs first")
+                    .setMessage("On the Fire TV go to Settings → My Fire TV → Developer options → Install unknown apps, " +
+                        "turn on SurfWhack, then choose Menu → Check for updates again.")
+                    .setPositiveButton("OK", null)
+                    .show()
+            }
+            return
+        }
+        pendingInstall = null
+        val uri = if (Build.VERSION.SDK_INT >= 24) FileProvider.getUriForFile(this, "$packageName.updates", file)
+        else Uri.fromFile(file.also { it.setReadable(true, false); it.parentFile?.setExecutable(true, false) })
+        val intent = Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, "application/vnd.android.package-archive")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            startActivity(intent)
+        } catch (e: ActivityNotFoundException) {
+            toast("This device has no package installer")
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Back from the "install unknown apps" screen.
+        val file = pendingInstall ?: return
+        if (Build.VERSION.SDK_INT >= 26 && packageManager.canRequestPackageInstalls() && file.exists()) install(file)
+        else pendingInstall = null
     }
 
     // ---- toast ------------------------------------------------------------------------------

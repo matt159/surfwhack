@@ -73,6 +73,18 @@ class Prefs(context: Context) {
         set(v) = sp.edit().putBoolean("resume", v).apply()
 
     /** Minutes without a button press before the app locks itself (0 = never). Needs a passcode. */
+    /** Look for a new version when the app opens (at most every few hours). */
+    var autoUpdateCheck: Boolean
+        get() = sp.getBoolean("autoUpdateCheck", true)
+        set(v) = sp.edit().putBoolean("autoUpdateCheck", v).apply()
+    var lastUpdateCheck: Long
+        get() = sp.getLong("lastUpdateCheck", 0)
+        set(v) = sp.edit().putLong("lastUpdateCheck", v).apply()
+    /** A build the user said "skip" to; don't offer it again. */
+    var skippedVersion: Int
+        get() = sp.getInt("skippedVersion", 0)
+        set(v) = sp.edit().putInt("skippedVersion", v).apply()
+
     var autoLockMinutes: Int
         get() = sp.getInt("autoLockMinutes", 0)
         set(v) = sp.edit().putInt("autoLockMinutes", v).apply()

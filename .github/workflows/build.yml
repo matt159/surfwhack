@@ -36,9 +36,11 @@ jobs:
         run: |
           mkdir -p apk
           cp SurfWhack.apk apk/SurfWhack.apk
+          # The app polls this to offer updates (versionCode = this run number).
+          printf '{"versionCode": %s, "versionName": "1.0.%s"}\n' "$GITHUB_RUN_NUMBER" "$GITHUB_RUN_NUMBER" > apk/version.json
           git config user.name "github-actions[bot]"
           git config user.email "41898499+github-actions[bot]@users.noreply.github.com"
-          git add apk/SurfWhack.apk
+          git add apk/SurfWhack.apk apk/version.json
           if git diff --cached --quiet; then echo "APK unchanged"; exit 0; fi
           git commit -m "Update APK (build ${GITHUB_RUN_NUMBER}) [skip ci]"
           for i in 1 2 3; do

@@ -108,6 +108,8 @@ class MenuFragment : Fragment(), KeyHandler {
             main.toast("History cleared")
         }
         add({ "❔  Controls" }) { showHelp() }
+        add({ "⬆  Check for updates (you have build ${main.app.updater.installedVersion})" }) { main.checkForUpdate(manual = true) }
+        add({ "🔔  Check for updates on start: ${onOff(prefs.autoUpdateCheck)}" }) { prefs.autoUpdateCheck = !prefs.autoUpdateCheck }
 
         rows.firstOrNull()?.first?.let { v -> v.post { v.requestFocus() } }
     }

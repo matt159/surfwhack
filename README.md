@@ -82,6 +82,14 @@ works while the repository is **public**, because Downloader can't log in to Git
 All builds are signed with the same key (`app/debug.keystore`), so newer builds install
 over older ones and keep your favourites.
 
+### Updates
+
+When the app opens (at most every 6 hours) it reads `apk/version.json` from `main`. If
+there's a newer build it offers to install it: it downloads the APK, then Fire TV shows its
+install screen, where you press **Install**. The first time, Fire TV asks you to allow
+SurfWhack to install apps. Menu → ⬆ Check for updates checks straight away, and
+Menu → 🔔 turns the check on start off.
+
 To build locally, run `./gradlew assembleRelease`. It needs the Android SDK and JDK 17.
 
 ## How it talks to Redgifs
