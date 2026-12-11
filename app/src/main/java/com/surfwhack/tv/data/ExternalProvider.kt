@@ -23,7 +23,10 @@ import org.json.JSONTokener
  *  2. Write `class ExampleProvider(api: ...) : ExternalProvider(ProviderId.EXAMPLE)` and
  *     implement [ExternalProvider.explore] and [ExternalProvider.group] (plus any of the
  *     optional parts), using a [JsonClient] for its API. Build MediaItems with
- *     [ExternalProvider.mediaId] ids.
+ *     [ExternalProvider.mediaId] ids. For a site that publishes web pages rather than an
+ *     API (and allows automated access), use an [HtmlClient] instead: it obeys robots.txt,
+ *     paces requests, parses pages with Jsoup and pages through "next" links — its
+ *     [HtmlClient.page] returns the [CursorPage]s these methods need.
  *  3. Add it to the list given to Providers in App.onCreate, and its API host to the
  *     network allowlist if the build environment has one.
  *
