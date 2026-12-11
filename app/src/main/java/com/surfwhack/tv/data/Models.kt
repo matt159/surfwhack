@@ -121,6 +121,8 @@ data class MediaItem(
     val headers: Map<String, String> = emptyMap(),
     /** Extensions: the page that gives this item's media URL, read when it's played (see Provider.resolve). */
     val detailUrl: String = "",
+    /** Extensions: which feed's "detail" reads [detailUrl] ("" = the extension-wide one). */
+    val detailVia: String = "",
 ) {
     init {
         if (headers.isNotEmpty()) MediaHeaders.register(listOf(hdUrl, sdUrl, thumb, poster), headers)
@@ -151,6 +153,7 @@ data class MediaItem(
         put("provider", provider.name); if (creatorName.isNotEmpty()) put("creatorName", creatorName)
         if (headers.isNotEmpty()) put("headers", JSONObject(headers as Map<*, *>))
         if (detailUrl.isNotEmpty()) put("detail", detailUrl)
+        if (detailVia.isNotEmpty()) put("detailVia", detailVia)
     }
 
     companion object {
@@ -173,6 +176,7 @@ data class MediaItem(
             creatorName = o.optString("creatorName"),
             headers = o.optJSONObject("headers")?.let { h -> h.keys().asSequence().associateWith { h.optString(it) } }.orEmpty(),
             detailUrl = o.optString("detail"),
+            detailVia = o.optString("detailVia"),
         )
 
         /** Parses one entry of a Redgifs `gifs` array. */

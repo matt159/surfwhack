@@ -47,6 +47,8 @@ import kotlin.math.min
  *   ("script#__NEXT_DATA__@json:props.pageProps.files").
  * - Either, then "@js:name" or "@js:name.path": find `name: <JSON>` or `name = <JSON>` in the
  *   text (inline scripts) and read it.
+ * - In HTML, "@json:" and "@js:" try every element the selector matches ("script@js:flashvars"
+ *   finds flashvars in whichever script has it).
  */
 object Exprs {
     private val URL_ATTRS = setOf("href", "src", "data-src", "poster", "srcset", "content", "data-href", "data-url", "action", "data-video", "data-file")
@@ -65,6 +67,16 @@ object Exprs {
         }
     }
 
+    /**
+     * Every text [expr] gives, in page order: for a plain HTML expression one per matching
+     * element ("script@html" → each script), otherwise just [text]. Regex fields try them all.
+     */
+    fun texts(node: Any?, expr: String): Sequence<String> {
+        val (base, tail) = splitTail(expr)
+        if (tail == null && node is Element) return htmlTexts(node, base)
+        return listOfNotNull(text(node, expr)).asSequence()
+    }
+
     /** One value: a String, number, Boolean, JSONObject, JSONArray or Element; null if missing. */
     fun value(node: Any?, expr: String): Any? {
         val (base, tail) = splitTail(expr)
@@ -72,11 +84,13 @@ object Exprs {
             is Element -> htmlText(node, base)
             else -> JsonPaths.get(node, base)
         }
-        // Text of the base, then JSON inside it.
-        val raw = when (node) {
-            is Element -> htmlText(node, base)
-            else -> toText(JsonPaths.get(node, base))
-        } ?: return null
+        // Text of the base, then JSON inside it. In HTML every element the selector matches is
+        // tried in turn (e.g. each <script> until one assigns the name), first hit wins.
+        if (node is Element) return htmlTexts(node, base).firstNotNullOfOrNull { inner(it, tail) }
+        return inner(toText(JsonPaths.get(node, base)) ?: return null, tail)
+    }
+
+    private fun inner(raw: String, tail: String): Any? {
         return when {
             tail.startsWith("json:") -> {
                 val parsed = parseJson(raw) ?: return null
@@ -103,10 +117,25 @@ object Exprs {
         return e to null
     }
 
-    private fun htmlText(el: Element, expr: String): String? {
+    private fun selAttr(expr: String): Pair<String, String?> {
         val at = expr.lastIndexOf('@')
-        val (sel, attr) = if (at >= 0 && !expr.substring(at + 1).contains(' ')) expr.substring(0, at).trim() to expr.substring(at + 1) else expr.trim() to null
+        return if (at >= 0 && !expr.substring(at + 1).contains(' ')) expr.substring(0, at).trim() to expr.substring(at + 1) else expr.trim() to null
+    }
+
+    /** The text of every element [expr] matches (at most 200), in page order. */
+    private fun htmlTexts(el: Element, expr: String): Sequence<String> {
+        val (sel, attr) = selAttr(expr)
+        val targets = if (sel.isEmpty() || sel == "." || sel == "$") listOf(el) else el.select(sel).take(200)
+        return targets.asSequence().mapNotNull { textOf(it, attr) }
+    }
+
+    private fun htmlText(el: Element, expr: String): String? {
+        val (sel, attr) = selAttr(expr)
         val target = if (sel.isEmpty() || sel == "." || sel == "$") el else el.selectFirst(sel) ?: return null
+        return textOf(target, attr)
+    }
+
+    private fun textOf(target: Element, attr: String?): String? {
         return when {
             attr == null -> if (target.tagName() == "script" || target.tagName() == "style") target.data().trim() else target.text().trim()
             attr == "html" -> target.html()

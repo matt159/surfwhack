@@ -86,12 +86,20 @@ class ExtensionSpec private constructor(val raw: JSONObject) {
         /** Headers for this request's media URLs (templates). */
         val mediaHeaders: Map<String, String>,
         val format: Type?,
+        /** Where it is in the file ("feeds.explore"). */
+        val where: String,
+        /** This feed's own per-item detail page (else the extension-wide [ExtensionSpec.detail]). */
+        val detail: Detail?,
     ) {
         val url get() = call.url
     }
 
-    /** Per-item detail page, read lazily when an item is played. */
-    class Detail(val urlTemplate: String, val always: Boolean, val request: Request)
+    /**
+     * Per-item detail page: [urlTemplate] is filled from the listed item's fields; the page is
+     * read when the item is played ([lazy]) or as soon as the feed loads, and the answer is kept
+     * for [cacheTtlMs] (never longer than a signed media URL stays valid).
+     */
+    class Detail(val urlTemplate: String, val always: Boolean, val request: Request, val lazy: Boolean, val cacheTtlMs: Long)
 
     val id: String = raw.str("id") ?: fail("\"id\" is missing")
     val name: String = raw.str("name") ?: fail("\"name\" is missing")
@@ -123,9 +131,7 @@ class ExtensionSpec private constructor(val raw: JSONObject) {
     /** Uses page rendering somewhere (slower). */
     val renders: Boolean get() = raw.toString().contains("\"render\"")
 
-    val detail: Detail? = raw.optJSONObject("detail")?.let { d ->
-        Detail(d.optString("url", "{\$url}"), d.optBoolean("always", false), request(d, "detail", Kind.DETAIL)!!)
-    }
+    val detail: Detail? = raw.optJSONObject("detail")?.let { detailOf(it, "detail", alwaysByDefault = false) }
 
     private val feeds = raw.optJSONObject("feeds") ?: fail("\"feeds\" is missing")
     val explore: Request = request(feeds.optJSONObject("explore"), "feeds.explore", Kind.MEDIA) ?: fail("\"feeds.explore\" is missing")
@@ -152,9 +158,26 @@ class ExtensionSpec private constructor(val raw: JSONObject) {
         if (base.scheme != "https" && !local) fail("\"baseUrl\" must use https")
         if (threads != null && creator == null) fail("\"browse.threads\" needs \"feeds.creator\" to open a thread")
         staticGroups.forEachIndexed { i, g -> if (g.str("id") == null) fail("\"groups.static[$i].id\" is missing") }
-        detail?.let { d ->
-            if (!d.request.fields.containsKey("video") && !d.request.fields.containsKey("image")) fail("\"detail.fields\" needs \"video\" or \"image\"")
-        }
+    }
+
+    /** The detail page for an item listed by the request at [where] ("" = the extension-wide one). */
+    fun detailFor(where: String): Detail? =
+        listOfNotNull(explore, group, creator, search).firstOrNull { it.where == where }?.detail ?: detail
+
+    private fun detailOf(d: JSONObject, where: String, alwaysByDefault: Boolean): Detail {
+        val r = request(d, where, Kind.DETAIL)!!
+        if (!r.fields.containsKey("video") && !r.fields.containsKey("image")) fail("\"$where.fields\" needs \"video\" or \"image\"")
+        val ttl = when (val t = d.opt("cacheTtl")) {
+            null -> DETAIL_TTL_MS
+            is Number -> t.toLong() * 1000
+            is String -> when {
+                t.equals("session", true) -> Long.MAX_VALUE
+                t.toLongOrNull() != null -> t.toLong() * 1000
+                else -> fail("\"$where.cacheTtl\" must be seconds or \"session\"")
+            }
+            else -> fail("\"$where.cacheTtl\" must be seconds or \"session\"")
+        }.coerceAtLeast(0)
+        return Detail(d.optString("url", "{\$url}"), d.optBoolean("always", alwaysByDefault), r, d.optBoolean("lazy", true), ttl)
     }
 
     private enum class Kind { MEDIA, GROUP, DETAIL }
@@ -216,7 +239,8 @@ class ExtensionSpec private constructor(val raw: JSONObject) {
         val fo = o.optJSONObject("fields") ?: fail("\"$where.fields\" is missing")
         val fields = fields(fo, "$where.fields")
         if (kind != Kind.DETAIL && !fields.containsKey("id")) fail("\"$where.fields.id\" is missing")
-        if (kind == Kind.MEDIA && detail == null && !fields.containsKey("video") && !fields.containsKey("image"))
+        val own = if (kind == Kind.MEDIA) o.optJSONObject("detail")?.let { detailOf(it, "$where.detail", alwaysByDefault = true) } else null
+        if (kind == Kind.MEDIA && own == null && detail == null && !fields.containsKey("video") && !fields.containsKey("image"))
             fail("\"$where.fields\" needs \"video\" or \"image\" (or a \"detail\" page that has them)")
         if (kind == Kind.GROUP && !fields.containsKey("name") && !fields.containsKey("title")) fail("\"$where.fields\" needs \"name\" or \"title\"")
         val p = o.optJSONObject("paging")
@@ -240,11 +264,13 @@ class ExtensionSpec private constructor(val raw: JSONObject) {
             "html" -> Type.HTML
             else -> fail("\"$where.format\" must be json, html or auto")
         }
-        return Request(c, steps, paging, items, o.str("each"), fields, o.optJSONObject("mediaHeaders").strMap(), format)
+        return Request(c, steps, paging, items, o.str("each"), fields, o.optJSONObject("mediaHeaders").strMap(), format, where, own)
     }
 
     companion object {
         const val SCHEMA = 2
+        /** How long a detail page's answer is kept unless "cacheTtl" says otherwise. */
+        const val DETAIL_TTL_MS = 20 * 60_000L
         private val METHODS = listOf("GET", "POST", "PUT", "PATCH", "DELETE")
 
         fun parse(text: String): ExtensionSpec {
@@ -299,6 +325,16 @@ class FieldScope(
 
     private fun evalAlt(name: String, alt: ExtensionSpec.Alt): String? {
         val e = alt.expr
+        val re = alt.regex
+        if (re != null && !e.startsWith("=") && !e.startsWith("^") && !Templates.has(e)) {
+            // A regex over HTML tries every element the selector matches ("script@html").
+            for (t in Exprs.texts(node, e)) {
+                val m = re.find(t) ?: continue
+                groups[name] = m.groupValues
+                return m.groupValues.getOrNull(1) ?: m.value
+            }
+            return null
+        }
         val v = when {
             e.startsWith("=") -> e.substring(1)
             Templates.has(e) -> Templates.fill(e, ::resolve)
@@ -314,7 +350,10 @@ class FieldScope(
     fun read(expr: String): String? =
         if (expr.startsWith("^")) parent?.read(expr.substring(1)) else Exprs.text(node, expr)
 
-    /** A {placeholder}: $field, $field.N, ^..., a variable, or an expression. */
+    /**
+     * A {placeholder}: $field, $field.N, ^..., a field of this result by name ({id}; not inside
+     * its own definition), a variable, or an expression.
+     */
     fun resolve(key: String): String? {
         if (key.length > 1 && key[0] == '$' && key[1].isLetter()) {
             val ref = key.substring(1)
@@ -324,6 +363,7 @@ class FieldScope(
             return groups[name]?.getOrNull(n)
         }
         if (key.startsWith("^")) return parent?.resolve(key.substring(1))
+        if (fields.containsKey(key) && key !in busy) field(key)?.let { return it }
         vars[key]?.let { return it }
         return read(key)
     }
@@ -399,8 +439,17 @@ class ExtensionProvider(
 
     private fun sortValue(sort: SortMode) = spec.sort[sort.name] ?: spec.sort["default"].orEmpty()
 
-    private suspend fun media(req: ExtensionSpec.Request, vars: Map<String, String>, cursor: String?): CursorPage<MediaItem> =
-        fetch(req, vars, cursor) { scope, index -> toMedia(req, scope, index) }
+    private suspend fun media(req: ExtensionSpec.Request, vars: Map<String, String>, cursor: String?): CursorPage<MediaItem> {
+        val page = fetch(req, vars, cursor) { scope, index -> toMedia(req, scope, index) }
+        val detail = req.detail ?: spec.detail
+        if (detail == null || detail.lazy) return page
+        // "lazy": false — read every detail page now (paced like any request). One that fails
+        // is left to be read again when it's played.
+        return CursorPage(page.items.map { item ->
+            if (!item.needsResolve) item
+            else try { resolve(item) } catch (e: ApiException) { item } catch (e: java.io.IOException) { item }
+        }, page.next)
+    }
 
     private fun toMedia(req: ExtensionSpec.Request, s: FieldScope, index: Int): MediaItem? {
         var raw = s.field("id")?.takeIf { it.isNotBlank() } ?: return null
@@ -408,7 +457,7 @@ class ExtensionProvider(
         val kindText = s.field("kind")?.lowercase()
         val video = s.field("video").orEmpty()
         val image = s.field("image").orEmpty()
-        val detail = spec.detail
+        val detail = req.detail ?: spec.detail
         val isVideo = when {
             kindText != null && "video" in kindText -> true
             kindText != null && ("image" in kindText || "photo" in kindText || "picture" in kindText) -> false
@@ -447,28 +496,37 @@ class ExtensionProvider(
             creatorName = s.field("creatorName").orEmpty().ifEmpty { if (creator.isNotEmpty()) id.creatorLabel(creator) else "" },
             headers = headers,
             detailUrl = detailUrl,
+            detailVia = if (detailUrl.isNotEmpty() && req.detail != null) req.where else "",
         )
     }
 
     // ---- detail pages ------------------------------------------------------------------------
 
+    /** Resolved items by key, with when each answer stops being good. */
     private val resolved = object : LinkedHashMap<String, Pair<Long, MediaItem>>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, MediaItem>>?) = size > 300
     }
 
     override fun resolvedNow(item: MediaItem): MediaItem? {
         if (!item.needsResolve) return item
-        return synchronized(resolved) { resolved[item.key]?.takeIf { System.currentTimeMillis() - it.first < DETAIL_TTL_MS }?.second }
+        return synchronized(resolved) { resolved[item.key]?.takeIf { System.currentTimeMillis() < it.first }?.second }
     }
 
+    /**
+     * Reads [item]'s detail page and merges it in: the page's fields win, and anything it lacks
+     * keeps the listed value (with no video or picture found, the listed picture stands).
+     */
     override suspend fun resolve(item: MediaItem): MediaItem {
         resolvedNow(item)?.let { return it }
-        val detail = spec.detail ?: return item.copy(detailUrl = "")
+        val detail = spec.detailFor(item.detailVia) ?: return item.copy(detailUrl = "", detailVia = "")
         val req = detail.request
+        // The listed item's values, for the detail request's templates ({id}, {url}, {title}...).
         val vars = baseVars() + mapOf(
-            "id" to item.id.removePrefix(id.prefix), "detailUrl" to item.detailUrl,
-            "title" to item.title, "creator" to item.creator,
-        )
+            "id" to item.id.removePrefix(id.prefix), "url" to item.detailUrl, "detailUrl" to item.detailUrl,
+            "title" to item.title, "creator" to item.creator, "thumb" to item.thumb, "poster" to item.poster,
+            "group" to item.niches.firstOrNull().orEmpty(),
+            (if (item.kind == MediaKind.VIDEO) "video" else "image") to item.hdUrl,
+        ).filterValues { it.isNotEmpty() }
         val stepVars = runSteps(req.steps, vars)
         val loaded = load(req.call, stepVars, req.format, urlOverride = item.detailUrl)
         val node = req.items.firstNotNullOfOrNull { Exprs.list(loaded.root, it).firstOrNull() } ?: loaded.root
@@ -476,35 +534,52 @@ class ExtensionProvider(
         val kindText = s.field("kind")?.lowercase()
         val video = s.field("video").orEmpty().ifEmpty { if (item.kind == MediaKind.VIDEO) item.hdUrl else "" }
         val image = s.field("image").orEmpty().ifEmpty { if (item.kind == MediaKind.IMAGE) item.hdUrl else "" }
-        val isVideo = when {
-            kindText != null && "video" in kindText -> true
-            kindText != null && ("image" in kindText || "photo" in kindText) -> false
+        var isVideo = when {
+            kindText != null && "video" in kindText -> video.isNotEmpty() || image.isEmpty()
+            kindText != null && ("image" in kindText || "photo" in kindText) -> image.isEmpty() && video.isNotEmpty()
             video.isNotEmpty() -> true
             image.isNotEmpty() -> false
             else -> item.kind == MediaKind.VIDEO
         }
-        val hd = if (isVideo) video else image
-        if (hd.isEmpty()) throw ApiException("Couldn't find the ${if (isVideo) "video" else "picture"} on its ${spec.name} page")
-        val sd = (if (isVideo) s.field("videoSd") else s.field("imageSd")).orEmpty().ifEmpty { hd }
-        val headers = item.headers + with(s) { spec.mediaHeaders.fill() + req.mediaHeaders.fill() } +
-            MEDIA_FIELDS.flatMap { s.headersOf(it).entries }.associate { it.key to it.value }
+        var hd = if (isVideo) video else image
         val thumb = s.field("thumb") ?: item.thumb
+        val poster = s.field("poster") ?: item.poster.ifEmpty { thumb }
+        if (hd.isEmpty()) {
+            // Nothing playable on the page: the listing's picture stands, if it had one.
+            hd = item.poster.ifEmpty { item.thumb }.ifEmpty { poster }.ifEmpty { thumb }
+            if (hd.isEmpty()) throw ApiException("Couldn't find the ${if (isVideo) "video" else "picture"} on its ${spec.name} page")
+            isVideo = false
+        }
+        val sd = (if (isVideo) s.field("videoSd") else s.field("imageSd")).orEmpty().ifEmpty { hd }
+        // The page's own Referer/Origin go with its media too, unless mediaHeaders say otherwise.
+        val get = { k: String -> stepVars[k] }
+        val inherited = req.call.headers.filterKeys { it.equals("Referer", true) || it.equals("Origin", true) }
+            .mapNotNull { (k, v) -> Templates.fill(v, get)?.let { k to it } }.toMap()
+        val headers = inherited + item.headers + with(s) { req.mediaHeaders.fill() } +
+            MEDIA_FIELDS.flatMap { s.headersOf(it).entries }.associate { it.key to it.value }
         val out = item.copy(
             kind = if (isVideo) MediaKind.VIDEO else MediaKind.IMAGE,
             hdUrl = hd,
             sdUrl = sd,
             thumb = thumb,
-            poster = s.field("poster") ?: item.poster.ifEmpty { thumb },
+            poster = poster,
             title = s.field("title") ?: item.title,
             creator = s.field("creator") ?: item.creator,
+            creatorName = s.field("creatorName") ?: item.creatorName,
             width = s.field("width")?.toDoubleOrNull()?.toInt() ?: item.width,
             height = s.field("height")?.toDoubleOrNull()?.toInt() ?: item.height,
             durationSec = s.field("duration")?.toFloatOrNull() ?: item.durationSec,
             hasAudio = s.field("audio")?.let { it.equals("true", true) || it == "1" } ?: if (item.kind == MediaKind.VIDEO) item.hasAudio else isVideo,
             headers = headers,
             detailUrl = "",
+            detailVia = "",
         )
-        synchronized(resolved) { resolved[item.key] = System.currentTimeMillis() to out }
+        val now = System.currentTimeMillis()
+        val until = minOf(
+            if (detail.cacheTtlMs == Long.MAX_VALUE) Long.MAX_VALUE else now + detail.cacheTtlMs,
+            signedUntil(hd)?.let { it - 60_000 } ?: Long.MAX_VALUE,
+        )
+        if (until > now) synchronized(resolved) { resolved[item.key] = until to out }
         return out
     }
 
@@ -723,8 +798,22 @@ class ExtensionProvider(
     companion object {
         private val MEDIA_FIELDS = listOf("video", "videoSd", "image", "imageSd", "thumb", "poster")
         private val NEXT_TEXTS = setOf("next", "next page", "next ›", "next »", "next >", "›", "»", "older posts", "older", "load more")
-        private const val DETAIL_TTL_MS = 20 * 60_000L
         private const val STEP_TTL_MS = 10 * 60_000L
+        private val EXPIRY_PARAMS = listOf("expires", "expire", "expiry", "exp", "e", "validto", "valid_to", "deadline", "ttl_until")
+
+        /** When a signed media URL stops working (a Unix time in ?expires=, ?e=...), in ms; null if it doesn't say. */
+        fun signedUntil(url: String): Long? {
+            val u = url.toHttpUrlOrNull() ?: return null
+            for (name in u.queryParameterNames) {
+                if (name.lowercase() !in EXPIRY_PARAMS) continue
+                val n = u.queryParameter(name)?.toLongOrNull() ?: continue
+                when (n.toString().length) {
+                    10 -> return n * 1000
+                    13 -> return n
+                }
+            }
+            return null
+        }
 
         /** Fills {name} placeholders in a request URL, URL-encoding each value. */
         fun fill(template: String, vars: Map<String, String>): String =

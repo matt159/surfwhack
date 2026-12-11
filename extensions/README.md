@@ -207,6 +207,8 @@ JavaScript values may use single quotes or unquoted keys.
 
 `@json:` and `@js:` also work in `items` (each array entry becomes a result, read with JSON paths) and in `paging.next`.
 
+In HTML, `@json:` and `@js:` try **every** element the selector matches, in page order, and take the first that has the value. So `"script@js:flashvars.video_url"` finds `flashvars` whichever `<script>` it's in. The same goes for a field with a `regex` over a plain selector: `{"value": "script@html", "regex": "video_url:\\s*'([^']+)'"}` tries each script until one matches.
+
 ### When a page is built by JavaScript
 
 If the content is missing from **View source** in a browser, look first for the site's JSON API (browser dev tools → Network) or JSON in the page (above). If there's neither, use [rendering](#13-rendering-javascript-pages).
@@ -230,7 +232,8 @@ Templates appear in URLs, bodies, headers and fields. `{name}` is replaced by, i
 
 1. **`$field`**: another field of the same result, e.g. `{$id}`. `{$id.1}` is group 1 of that field's regex, and `{$id.0}` the whole match.
 2. **`^…`**: for [each](#11-albums-and-carousels) children, the enclosing result, e.g. `{^h1}`.
-3. **variables**:
+3. **a field by its plain name**: `{id}` is the result's `id` field, when it has one (inside that field's own definition, `{id}` means the expression `id` instead, so `"thumb": "{baseUrl}{thumb}"` still reads the data's `thumb`).
+4. **variables**:
 
    | Variable | Value |
    |---|---|
@@ -318,33 +321,66 @@ If an `extract` field is missing, the feed shows an error that names it. Step re
 
 ## 10. Detail pages
 
-Many sites list items (albums, galleries, search results) without the media URL. That's on each item's own page, often as a short-lived signed link. `detail` describes that page:
+Many sites list items (videos, albums, search results) without the media URL. That's on each item's own page, often as a short-lived signed link. A `detail` block describes that page. It's read **per item**, **lazily**, and **cached**, and what it finds is **merged** into the listed item.
+
+Put it inside a feed, so each feed can have its own:
 
 ```json
-"detail": {
-  "url": "{$url}",
-  "fields": {
-    "video": ["video source@src", "a.download@href"],
-    "image": "img.main@src",
-    "title": "h1"
-  },
-  "mediaHeaders": { "Referer": "{pageUrl}" }
+"feeds": {
+  "explore": {
+    "url": "/latest-updates/{page}/",
+    "items": "div.item",
+    "fields": {
+      "id": "@data-id",
+      "title": "strong.title",
+      "image": "img@data-original"
+    },
+    "detail": {
+      "url": "/videos/{id}/",
+      "headers": { "Referer": "{baseUrl}/" },
+      "fields": {
+        "video": [
+          "script@js:flashvars.video_alt_url",
+          "script@js:flashvars.video_url",
+          { "value": "script@html", "regex": "video_url:\\s*'([^']+)'" },
+          "meta[property='og:video']@content"
+        ],
+        "poster": "script@js:flashvars.preview_url",
+        "duration": "meta[property='video:duration']@content"
+      },
+      "lazy": true,
+      "cacheTtl": "session"
+    }
+  }
 }
 ```
 
-* In the feeds, give each item a `url` field (its page) and leave out `video`/`image`. Or keep them and set `"always": true` to always read the detail page, e.g. for a better URL.
-* `detail.url` is a template evaluated on the feed result: `"{$url}"` (the default), or `"/file/{$id}"`, etc.
-* **It's lazy.** Nothing is fetched until an item is played. The next item's page is fetched in the background so ▼ is instant. A list of 200 albums costs one request, not 201.
-* Results are kept for 20 minutes (signed links expire). Favourites keep the detail page, not the link, so they still work later.
-* Detail requests can have `steps`, `method`, `body`, `headers`, `render`, and `items` (to pick the part of the page to read; default the whole page).
-* Variables: `{id}`, `{detailUrl}`, `{title}`, `{creator}`, plus `{response.url}` / `{pageUrl}` for the detail page itself.
-* `kind` is worked out from what's found. Before that, the grid guesses from whether `detail.fields` has `video`.
+Or put one `detail` at the top level of the file for every feed that has none of its own.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `url` | `"{$url}"` | The item's page. A template over the **listed item**: `{id}`, `{url}` or any field of the feed result (`{slug}`, `{$id.1}`...). Relative URLs are resolved against the listing page. |
+| `headers` | – | Sent with the detail request. A `Referer` or `Origin` here is also sent with the item's video and pictures, unless [`mediaHeaders`](#12-media-headers) set their own. |
+| `fields` | required | Needs `video` or `image`. Lists of alternatives are tried in order; the first that gives something wins. |
+| `lazy` | `true` | `true`: nothing is fetched until the item is played (the next item's page is read in the background, so ▼ is instant). `false`: every item's page is read as soon as the feed loads (paced like any request; slower, but the grid has the real media). |
+| `cacheTtl` | 1200 (20 min) | Seconds to keep what a page gave, or `"session"` until the app closes. Never longer than a signed link lasts: when the media URL has an expiry time (`?expires=`, `?e=`, `?exp=`... as a Unix time), the answer is dropped a minute before it. |
+| `always` | `true` in a feed, `false` at the top level | `false`: only read the page for items whose listing has no `video`/`image`. |
+| `mediaHeaders`, `steps`, `method`, `body`, `render`, `items` | – | As for any request. `items` picks the part of the page to read (default the whole page). |
+
+**Merging.** Fields found on the detail page replace the listing's. Anything the page doesn't have keeps the listed value (title, thumbnail, creator...). If the page has no video or picture, the listing's picture stands; only an item with nothing at all shows an error.
+
+**Variables** in the detail request's templates (headers, steps, body): `{id}`, `{url}` (also `{detailUrl}`), `{title}`, `{creator}`, `{thumb}`, `{poster}`, `{group}`, `{image}` or `{video}` (what the listing had), plus `{response.url}` / `{pageUrl}` for the detail page itself.
+
+* `kind` is worked out from what's found. Before that, the grid goes by the listing.
+* Favourites keep the detail page, not the link, so they still work later.
+* **Steps vs detail.** [`steps`](#9-requests-post-graphql-headers-steps) run once per request to get something the request needs (a token). `detail` runs once per item to get something the item needs (its media URL).
+* Pages that hide the link (e.g. a `function/0/...` URL that a player script decodes) aren't supported: the app doesn't run site JavaScript to decode links. Use an alternative field that gives a plain URL, or [`render`](#13-rendering-javascript-pages).
 
 The chain "album page → its files → each file's page → a signed CDN link with a Referer" is:
 
 * an album feed (or [Browse thread](#15-browse-forums-and-threads)) listing files with `id`, `url` and `thumb`;
 * `detail` reading each file's page;
-* [`mediaHeaders`](#12-media-headers) for the CDN.
+* [`mediaHeaders`](#12-media-headers) (or the detail's `Referer`) for the CDN.
 
 ## 11. Albums and carousels
 
