@@ -3,8 +3,8 @@
   "id": "XXXTUBE",
   "name": "X-X-X.tube",
   "prefix": "xxt:",
-  "version": 1,
-  "description": "Scrapes x-x-x.tube listings, categories, models and search. Shows video thumbnails and metadata. The actual video files are behind /login-required/ and robots-disallowed /get_file/ paths, so this extension can browse but cannot stream or download the source media.",
+  "version": 2,
+  "description": "Scrapes x-x-x.tube listings, categories, models and search. Rows play the site's preview clip (data-preview); the full video is behind /login-required/ and robots-disallowed /get_file/ paths, so this extension browses and previews rather than streaming the source file.",
   "type": "html",
   "baseUrl": "https://x-x-x.tube",
   "minIntervalMs": 2000,
@@ -29,8 +29,10 @@
       "fields": {
         "id": { "value": "a@href", "regex": "/videos/(\\d+)/" },
         "title": "a@title",
+        "video": "@data-preview",
         "image": "img@src",
         "thumb": "img@src",
+        "poster": "img@src",
         "meta": ".duration",
         "creator": { "value": "a[href^='/models/']@href", "regex": "/models/([^/]+)/" }
       }
@@ -42,8 +44,10 @@
       "fields": {
         "id": { "value": "a@href", "regex": "/videos/(\\d+)/" },
         "title": "a@title",
+        "video": "@data-preview",
         "image": "img@src",
         "thumb": "img@src",
+        "poster": "img@src",
         "meta": ".duration",
         "creator": { "value": "a[href^='/models/']@href", "regex": "/models/([^/]+)/" }
       }
@@ -55,8 +59,10 @@
       "fields": {
         "id": { "value": "a@href", "regex": "/videos/(\\d+)/" },
         "title": "a@title",
+        "video": "@data-preview",
         "image": "img@src",
         "thumb": "img@src",
+        "poster": "img@src",
         "meta": ".duration"
       }
     },
@@ -67,8 +73,10 @@
       "fields": {
         "id": { "value": "a@href", "regex": "/videos/(\\d+)/" },
         "title": "a@title",
+        "video": "@data-preview",
         "image": "img@src",
         "thumb": "img@src",
+        "poster": "img@src",
         "meta": ".duration",
         "creator": { "value": "a[href^='/models/']@href", "regex": "/models/([^/]+)/" }
       }
