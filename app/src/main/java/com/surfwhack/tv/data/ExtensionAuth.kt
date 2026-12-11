@@ -227,7 +227,7 @@ object FormLogin {
             fun fill(t: String) = Regex("""\{([^{}]+)\}""").replace(t) { m -> vars[m.groupValues[1]] ?: m.value }
             val values = LinkedHashMap<String, String>()
             hidden.forEach { (k, v) -> values[k] = v }
-            login.fields.forEach { (k, v) -> values[k] = fill(v) }
+            login.fields.forEach { (k, v) -> values[k] = if (v.startsWith("=")) v.substring(1) else fill(v) }
             val body = if (login.jsonBody) JSONObject(values as Map<*, *>).toString().toRequestBody("application/json".toMediaType())
             else FormBody.Builder().apply { values.forEach { (k, v) -> add(k, v) } }.build()
             val (code, text) = http.newCall(Request.Builder().url(loginUrl).post(body).siteHeaders().build()).execute().use { r ->
