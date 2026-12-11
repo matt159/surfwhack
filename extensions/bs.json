@@ -4,59 +4,45 @@
   "name": "Bunkr Search",
   "prefix": "bs:",
   "version": 1,
-  "description": "Search and browse Bunkr albums indexed by bunkrsearch.com.",
-  "type": "html",
-  "robots": false,
+  "description": "Search Bunkr albums via bunkrsearch.com. Shows album covers (thumbnails) and titles. Actual video/image files are hosted on Bunkr, not here. The site's robots.txt disallows /api/, so 'robots' is set to false to make the extension work.",
+  "type": "json",
   "baseUrl": "https://bunkrsearch.com",
-  "hosts": ["https://cdn.bunkrsearch.com"],
-  "minIntervalMs": 2000,
+  "minIntervalMs": 1000,
   "locked": true,
-  "creatorNoun": "album",
-  "groupNoun": "keyword",
-
+  "followCreators": false,
+  "robots": false,
+  "headers": {
+    "Accept": "application/json"
+  },
   "feeds": {
     "explore": {
-      "url": "/",
-      "paging": { "type": "none" },
-      "items": "article[data-card]",
+      "url": "/api/search?q=test&offset={cursor}",
+      "paging": {
+        "type": "cursor",
+        "next": "meta.nextOffset"
+      },
+      "items": "data",
       "fields": {
-        "id": "@data-slug",
-        "title": "a span.truncate",
-        "thumb": { "value": "@data-like", "regex": "\"previewThumbUrls\":\\[\"([^\"]+)\"" }
+        "id": "slug",
+        "title": "title",
+        "image": "https://cdn.bunkrsearch.com{previews.0.thumbPath}",
+        "thumb": "https://cdn.bunkrsearch.com{previews.0.thumbPath}",
+        "meta": "{views} views, {fileCount} files"
       }
     },
     "search": {
-      "url": "/search?q={query}",
-      "paging": { "type": "none" },
-      "items": "article[data-card]",
+      "url": "/api/search?q={query}&offset={cursor}",
+      "paging": {
+        "type": "cursor",
+        "next": "meta.nextOffset"
+      },
+      "items": "data",
       "fields": {
-        "id": "@data-slug",
-        "title": "a span.truncate",
-        "thumb": { "value": "@data-like", "regex": "\"previewThumbUrls\":\\[\"([^\"]+)\"" }
-      }
-    },
-    "creator": {
-      "url": "/albums/{creator}",
-      "paging": { "type": "none" },
-      "items": "script[type=\"application/json\"]",
-      "fields": {
-        "id": "=main_file",
-        "kind": "=video",
-        "video": { "value": ".", "regex": "\"downloadUrl\":\"([^\"]+)\"" },
-        "thumb": { "value": ".", "regex": "\"thumbPath\":\"([^\"]+)\"" }
-      }
-    }
-  },
-
-  "browse": {
-    "threads": {
-      "url": "/search?q={group}",
-      "paging": { "type": "none" },
-      "items": "article[data-card]",
-      "fields": {
-        "id": "@data-slug",
-        "title": "a span.truncate",
-        "thumb": { "value": "@data-like", "regex": "\"previewThumbUrls\":\\[\"([^\"]+)\"" }
+        "id": "slug",
+        "title": "title",
+        "image": "https://cdn.bunkrsearch.com{previews.0.thumbPath}",
+        "thumb": "https://cdn.bunkrsearch.com{previews.0.thumbPath}",
+        "meta": "{views} views, {fileCount} files"
       }
     }
   }
