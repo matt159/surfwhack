@@ -230,10 +230,10 @@ object Templates {
         "replace" -> { val a = args.substringBefore(':'); val b = args.substringAfter(':', ""); v.replace(a, b) }
         "add", "sub", "mul", "div", "mod" -> {
             val x = num(v); val y = num(arg(args, resolve))
-            if (x == null || y == null) null else fmt(when (f) {
+            if (x == null || y == null || (y == 0.0 && (f == "div" || f == "mod"))) null else fmt(when (f) {
                 "add" -> x + y; "sub" -> x - y; "mul" -> x * y
-                "div" -> if (y == 0.0) return null else x / y
-                else -> if (y == 0.0) return null else x % y
+                "div" -> x / y
+                else -> x % y
             })
         }
         "int" -> num(v)?.toLong()?.toString()
