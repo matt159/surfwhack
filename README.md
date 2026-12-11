@@ -1,7 +1,7 @@
 # SurfWhack
 
 A lean Android TV app (built for the **Amazon Fire TV Stick 4K**) for casually flicking
-through **Redgifs** clips and images with the remote. No account needed.
+through **Redgifs** or **4chan** clips and images with the remote (switch with Menu → 🌐 Source). No account needed.
 
 ## Controls
 
@@ -92,6 +92,21 @@ one automatically if it's rejected (for example after your VPN changes server).
 
 Some US states have adult-site age-verification laws. If Redgifs refuses access, switch
 your VPN to a server in a different state.
+
+## 4chan source
+
+Menu → 🌐 Source switches between Redgifs and 4chan. With 4chan:
+
+- Explore shows /gif/ and /wsg/, or your followed boards when "Following only" is on.
+- Menu → Boards lists every board; follow some with ☆.
+- A board's feed goes through its threads one at a time, showing every file posted in each.
+  ▶ on a clip opens the whole thread.
+- Sort: Hot = bump order, New = newest threads, Top = threads with the most files.
+- Search matches thread subjects and opening posts on your followed boards (or /gif/ and /wsg/).
+- Threads can't be followed because they expire within hours. Favourites keep working
+  until 4chan deletes the file.
+- It uses the official read-only API (`a.4cdn.org`) at one request a second, per 4chan's
+  rules, so a new thread takes a moment to load.
 
 ## Performance notes (Fire TV Stick 4K)
 
