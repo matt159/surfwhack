@@ -78,7 +78,8 @@ class RedditApi(private val http: OkHttpClient, private val redgifs: RedgifsApi)
         val out = ArrayList<Followable>()
         for (i in 0 until children.length()) {
             val d = children.optJSONObject(i)?.optJSONObject("data") ?: continue
-            val name = d.optString("display_name").ifEmpty { continue }
+            val name = d.optString("display_name")
+            if (name.isEmpty()) continue
             val subscribers = d.optLong("subscribers")
             val meta = buildString {
                 if (d.optBoolean("over18")) append("NSFW  ·  ")
