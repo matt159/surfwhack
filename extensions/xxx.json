@@ -3,8 +3,8 @@
   "id": "XXXTUBE",
   "name": "X-X-X.tube",
   "prefix": "xxt:",
-  "version": 2,
-  "description": "Scrapes x-x-x.tube listings, categories, models and search. Rows play the real video by lazily reading each video page for its flashvars/og:video URL. Media requests carry the site Referer so the CDN does not block hotlinks. Duration is filled in from the detail page once an item is played.",
+  "version": 3,
+  "description": "Scrapes x-x-x.tube listings, categories, models and search. Pagination follows the site's own Next link (nextUrl). Rows play the real video by lazily reading each video page for its flashvars/og:video URL. Media requests carry the site Referer.",
   "type": "html",
   "baseUrl": "https://x-x-x.tube",
   "minIntervalMs": 2000,
@@ -26,8 +26,8 @@
   },
   "feeds": {
     "explore": {
-      "url": "/videos/?page={page}&by={sort}",
-      "paging": { "type": "page", "start": 1, "maxPages": 50 },
+      "url": "/videos/?by={sort}",
+      "paging": { "type": "nextUrl" },
       "items": "div.thumb",
       "fields": {
         "id": { "value": "a@href", "regex": "/videos/(\\d+)/" },
@@ -60,8 +60,8 @@
       }
     },
     "group": {
-      "url": "/categories/{group}/?page={page}&by={sort}",
-      "paging": { "type": "page", "start": 1, "maxPages": 50 },
+      "url": "/categories/{group}/?by={sort}",
+      "paging": { "type": "nextUrl" },
       "items": "div.thumb",
       "fields": {
         "id": { "value": "a@href", "regex": "/videos/(\\d+)/" },
@@ -94,8 +94,8 @@
       }
     },
     "creator": {
-      "url": "/models/{creator}/?page={page}&by={sort}",
-      "paging": { "type": "page", "start": 1, "maxPages": 50 },
+      "url": "/models/{creator}/?by={sort}",
+      "paging": { "type": "nextUrl" },
       "items": "div.thumb",
       "fields": {
         "id": { "value": "a@href", "regex": "/videos/(\\d+)/" },
@@ -127,8 +127,8 @@
       }
     },
     "search": {
-      "url": "/search/{query}/?page={page}&by={sort}",
-      "paging": { "type": "page", "start": 1, "maxPages": 50 },
+      "url": "/search/{query}/",
+      "paging": { "type": "nextUrl" },
       "items": "div.thumb",
       "fields": {
         "id": { "value": "a@href", "regex": "/videos/(\\d+)/" },
