@@ -8,7 +8,22 @@ enum class MediaKind { IMAGE, VIDEO }
 /** A site the app can browse. [prefix] keeps ids from different sites apart. */
 enum class ProviderId(val label: String, val prefix: String) {
     REDGIFS("Redgifs", ""),
-    FOURCHAN("4chan", "4c:");
+    FOURCHAN("4chan", "4c:"),
+    REDDIT("Reddit", "rd:");
+
+    /** How a niche / board / subreddit id is shown. */
+    fun groupLabel(id: String) = when (this) {
+        REDGIFS -> nicheName(id)
+        FOURCHAN -> "/$id/"
+        REDDIT -> "r/$id"
+    }
+
+    /** How a creator / user id is shown. */
+    fun creatorLabel(id: String) = when (this) {
+        REDGIFS -> "@$id"
+        FOURCHAN -> "/${id.substringBefore('/')}/ thread"
+        REDDIT -> "u/$id"
+    }
 
     companion object {
         /** Splits a stored id into its provider and the rest. */
@@ -51,13 +66,13 @@ data class MediaItem(
     /** The feed for "more from this creator / thread". */
     val creatorSource get() = FeedSource.Creator(creator, provider)
     /** Redgifs creators can be followed; 4chan threads expire, so they can't. */
-    val canFollowCreator get() = provider == ProviderId.REDGIFS
+    val canFollowCreator get() = provider != ProviderId.FOURCHAN
     val creatorFollowable get() = Followable(Followable.Type.CREATOR, creator, creator, provider = provider)
     /** "More from @creator" / "More from this thread". */
     val moreLabel get() = if (provider == ProviderId.FOURCHAN) "More from this thread" else "More from $creatorDisplay"
     /** Niche name, or "/board/" for 4chan. */
-    fun groupName(n: String) = if (provider == ProviderId.FOURCHAN) "/$n/" else nicheName(n)
-    fun groupFollowable(n: String) = Followable(Followable.Type.NICHE, n, if (provider == ProviderId.FOURCHAN) "/$n/" else nicheName(n), provider = provider)
+    fun groupName(n: String) = provider.groupLabel(n)
+    fun groupFollowable(n: String) = Followable(Followable.Type.NICHE, n, provider.groupLabel(n), provider = provider)
     val portrait get() = height > width
 
     fun toJson(): JSONObject = JSONObject().apply {
@@ -135,7 +150,7 @@ data class Followable(
     /** NICHE = a Redgifs niche or a 4chan board; CREATOR = a Redgifs creator or a 4chan thread. */
     enum class Type { NICHE, CREATOR }
 
-    val display get() = if (type == Type.CREATOR && provider == ProviderId.REDGIFS) "@$name" else name
+    val display get() = if (type == Type.CREATOR && provider != ProviderId.FOURCHAN) provider.creatorLabel(name) else name
     val source: FeedSource
         get() = if (type == Type.CREATOR) FeedSource.Creator(id, provider) else FeedSource.Niche(id, name, provider)
     val storeKey get() = "${provider.prefix}${type.name}:${id.lowercase()}"
@@ -190,7 +205,7 @@ sealed class FeedSource {
             Favourites -> "Favourites"
             History -> "History"
             is Niche -> name
-            is Creator -> if (provider == ProviderId.FOURCHAN) "/${username.substringBefore('/')}/ thread" else "@$username"
+            is Creator -> provider.creatorLabel(username)
             is Search -> "\"$text\""
         }
 
@@ -224,6 +239,7 @@ data class BlockRule(val type: Type, val value: String, val provider: ProviderId
     val display get() = when {
         provider == ProviderId.FOURCHAN && type == Type.NICHE -> "4chan /$value/"
         provider == ProviderId.FOURCHAN && type == Type.CREATOR -> "4chan thread /${value.substringBefore('/')}/ ${value.substringAfter('/')}"
+        provider == ProviderId.REDDIT && type != Type.TAG -> if (type == Type.NICHE) "r/$value" else "u/$value"
         type == Type.CREATOR -> "@$value"
         type == Type.NICHE -> "# ${nicheName(value)}"
         else -> "tag: $value"

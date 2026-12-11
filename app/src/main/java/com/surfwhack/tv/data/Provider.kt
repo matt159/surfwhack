@@ -90,10 +90,11 @@ class RedgifsProvider(private val api: RedgifsApi) : Provider {
 }
 
 /** All providers by id. */
-class Providers(redgifs: RedgifsApi, fourChan: FourChanApi) {
+class Providers(redgifs: RedgifsApi, fourChan: FourChanApi, reddit: RedditApi) {
     private val map: Map<ProviderId, Provider> = mapOf(
         ProviderId.REDGIFS to RedgifsProvider(redgifs),
         ProviderId.FOURCHAN to FourChanProvider(fourChan),
+        ProviderId.REDDIT to RedditProvider(reddit),
     )
 
     operator fun get(id: ProviderId): Provider = map.getValue(id)

@@ -154,7 +154,7 @@ class GridFragment : Fragment(), KeyHandler, Feed.Listener {
         item.niches.take(4).forEach { n ->
             if (!(s is FeedSource.Niche && s.provider == item.provider && s.nicheId == n)) {
                 val g = item.groupFollowable(n)
-                labels += (if (item.provider == ProviderId.FOURCHAN) "" else "# ") + g.name
+                labels += (if (item.provider == ProviderId.REDGIFS) "# " else "") + g.name
                 actions += { feed.position = pos; main.openFeed(g.source) }
             }
         }

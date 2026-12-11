@@ -276,6 +276,7 @@ class BrowseFragment : Fragment(), KeyHandler {
                     v.findViewById<TextView>(R.id.name).text = "🔍  Search clips for \"${r.text}\""
                     v.findViewById<TextView>(R.id.meta).text =
                         if (provider.id == ProviderId.FOURCHAN) "Threads whose subject or opening post match (followed boards, or /b/ /gif/ /hc/ /s/)"
+                        else if (provider.id == ProviderId.REDDIT) "Posts across Reddit whose title matches"
                         else "Clips whose tags or description match"
                     v.findViewById<View>(R.id.star).visibility = View.GONE
                     v.findViewById<View>(R.id.row).setOnClickListener { main.openFeed(FeedSource.Search(r.text, provider.id)) }
@@ -283,7 +284,7 @@ class BrowseFragment : Fragment(), KeyHandler {
                 is Row.Item -> {
                     val f = r.f
                     v.findViewById<TextView>(R.id.name).text =
-                        (if (f.type == Followable.Type.CREATOR) "👤  " else if (f.provider == ProviderId.FOURCHAN) "" else "#  ") + f.display
+                        (if (f.type == Followable.Type.CREATOR) "👤  " else if (f.provider == ProviderId.REDGIFS) "#  " else "") + f.display
                     v.findViewById<TextView>(R.id.meta).text = f.meta.ifEmpty { if (f.type == Followable.Type.CREATOR) "Creator" else provider.groupNoun.replaceFirstChar { it.uppercase() } }
                     val star = v.findViewById<TextView>(R.id.star)
                     star.visibility = View.VISIBLE

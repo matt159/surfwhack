@@ -79,6 +79,10 @@ class RedgifsApi(private val http: OkHttpClient) {
 
     // ---- media feeds -------------------------------------------------------------------------
 
+    /** One clip by id (e.g. from a Reddit link). */
+    suspend fun gif(id: String): MediaItem? =
+        getObject("/v2/gifs/${enc(id.lowercase())}").optJSONObject("gif")?.let { MediaItem.fromRedgifs(it) }
+
     /** Redgifs' front-page trending feed: one page of ~100 videos. */
     suspend fun trending(): Page<MediaItem> = gifPage("/v2/feeds/trending/popular", 1, hasPages = false)
 
@@ -137,7 +141,7 @@ class RedgifsApi(private val http: OkHttpClient) {
                 val display = u.optString("name").trim().takeIf { it.isNotEmpty() && it != "null" && !it.equals(username, true) }
                 val meta = buildString {
                     if (display != null) append(display).append("  ·  ")
-                    append("${compact(gifs)} posts  ·  ${compact(u.optInt("followers"))} followers")
+                    append("${compact(gifs.toLong())} posts  ·  ${compact(u.optLong("followers"))} followers")
                     if (u.optBoolean("verified")) append("  ·  ✔")
                 }
                 out.add(Followable(Followable.Type.CREATOR, username, username, meta))
@@ -153,7 +157,7 @@ class RedgifsApi(private val http: OkHttpClient) {
             val n = arr.optJSONObject(i) ?: continue
             val id = n.optString("id")
             if (id.isEmpty()) continue
-            val meta = "${compact(n.optInt("gifs"))} posts  ·  ${compact(n.optInt("subscribers"))} subscribers"
+            val meta = "${compact(n.optLong("gifs"))} posts  ·  ${compact(n.optLong("subscribers"))} subscribers"
             out.add(Followable(Followable.Type.NICHE, id, n.optString("name", id), meta))
         }
         Page(out, pageAfter(json, out.size))
@@ -164,15 +168,17 @@ class RedgifsApi(private val http: OkHttpClient) {
         return if (got > 0 && page < json.optInt("pages", 1)) page + 1 else null
     }
 
-    private fun compact(n: Int): String = when {
-        n >= 1_000_000 -> String.format(java.util.Locale.US, "%.1fM", n / 1_000_000f)
-        n >= 1_000 -> String.format(java.util.Locale.US, "%.1fk", n / 1_000f)
-        else -> n.toString()
-    }
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
     companion object {
         private const val BASE = "https://api.redgifs.com"
     }
+}
+
+/** 1234567 → "1.2M". */
+fun compact(n: Long): String = when {
+    n >= 1_000_000 -> String.format(java.util.Locale.US, "%.1fM", n / 1_000_000f)
+    n >= 1_000 -> String.format(java.util.Locale.US, "%.1fk", n / 1_000f)
+    else -> n.toString()
 }

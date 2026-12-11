@@ -78,7 +78,9 @@ class Feed(
         val all = streams ?: buildStreams().also { streams = it }
         if (all.isEmpty()) {
             endReached = true
-            error = if (prefs.provider == ProviderId.FOURCHAN) "You aren't following any 4chan boards yet.\n" +
+            error = if (prefs.provider == ProviderId.REDDIT) "You aren't following any subreddits or users yet.\n" +
+                "Open the menu (◀) → Subreddits to follow some, or turn off \"Following only\"."
+            else if (prefs.provider == ProviderId.FOURCHAN) "You aren't following any 4chan boards yet.\n" +
                 "Open the menu (◀) → Boards to follow some, or turn off \"Following only\"."
             else "You aren't following any niches or creators yet.\n" +
                 "Open the menu (◀) → Niches & creators to follow some, or turn off \"Following only\"."

@@ -48,7 +48,7 @@ class MenuFragment : Fragment(), KeyHandler {
             main.switchProvider(ProviderId.entries[(prefs.provider.ordinal + 1) % ProviderId.entries.size])
         }
         add({ "🏠  Explore" }) { main.closeMenu(); main.showHome() }
-        add({ if (prefs.provider == ProviderId.FOURCHAN) "📋  Boards" else "#  Niches & creators" }) { main.openBrowse() }
+        add({ when (prefs.provider) { ProviderId.FOURCHAN -> "📋  Boards"; ProviderId.REDDIT -> "👽  Subreddits"; else -> "#  Niches & creators" } }) { main.openBrowse() }
         add({ "♥  Favourites (${prefs.favourites.size})" }) { main.openFeed(FeedSource.Favourites) }
         add({ "🕘  History" }) { main.openFeed(FeedSource.History) }
 
