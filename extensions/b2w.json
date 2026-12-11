@@ -1,0 +1,76 @@
+{
+  "schema": 1,
+  "id": "BLACKTOWHITE",
+  "name": "Black to White",
+  "prefix": "b2w:",
+  "version": 1,
+  "description": "Scrape forums and threads from blacktowhite.net (XenForo).",
+  "type": "html",
+  "baseUrl": "https://www.blacktowhite.net",
+  "minIntervalMs": 2000,
+  "locked": true,
+  "groupNoun": "forum",
+  "creatorNoun": "thread",
+
+  "feeds": {
+    "explore": {
+      "url": "/whats-new/",
+      "paging": { "type": "none" },
+      "items": "div.structItem--thread",
+      "fields": {
+        "id": { "value": "a.structItem-title@href", "regex": "/threads\\/[^\\/]+\\.(\\d+)/" },
+        "title": "a.structItem-title",
+        "image": "img.avatar@src",
+        "kind": "=image"
+      }
+    },
+    "search": {
+      "url": "/search/search?q={query}",
+      "paging": { "type": "nextUrl", "next": "a.pageNav-next@href" },
+      "items": "div.structItem--thread",
+      "fields": {
+        "id": { "value": "a.structItem-title@href", "regex": "/threads\\/[^\\/]+\\.(\\d+)/" },
+        "title": "a.structItem-title",
+        "image": "img.avatar@src",
+        "kind": "=image"
+      }
+    },
+    "creator": {
+      "url": "/threads/{creator}/",
+      "paging": { "type": "nextUrl", "next": "a.pageNav-next@href" },
+      "items": "article.message img.bbImage, article.message video",
+      "fields": {
+        "id": "@src",
+        "image": "img.bbImage@src",
+        "video": "video source@src"
+      }
+    }
+  },
+
+  "groups": {
+    "list": {
+      "url": "/",
+      "items": "div.node--forum",
+      "fields": {
+        "id": { "value": "a.node-title@href", "regex": "/forums\\/([^\\/]+)\\//" },
+        "name": "h3.node-title a",
+        "meta": "div.node-description",
+        "image": "img.avatar@src"
+      }
+    }
+  },
+
+  "browse": {
+    "threads": {
+      "url": "/forums/{group}/",
+      "paging": { "type": "nextUrl", "next": "a.pageNav-next@href" },
+      "items": "div.structItem--thread",
+      "fields": {
+        "id": { "value": "a.structItem-title@href", "regex": "/threads\\/[^\\/]+\\.(\\d+)/" },
+        "title": "a.structItem-title",
+        "meta": "div.structItem-cell--meta",
+        "image": "img.avatar@src"
+      }
+    }
+  }
+}
