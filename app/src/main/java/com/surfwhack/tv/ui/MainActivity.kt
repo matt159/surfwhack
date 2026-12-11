@@ -275,6 +275,8 @@ class MainActivity : FragmentActivity() {
         app.feeds.reset(FeedSource.History)
         toast("Source: ${target.label}")
         (fm.findFragmentById(R.id.overlay) as? MenuFragment)?.refresh()
+        // Picked from the Sources list: show the new source's Explore page.
+        if (fm.findFragmentById(R.id.content) is SourcesFragment) showHome()
         // A source with accounts: log in now if not already.
         (app.providers[target] as? ExtensionProvider)?.takeIf { it.wantsLogin }?.let { showLogin(it) }
     }
@@ -609,6 +611,9 @@ class MainActivity : FragmentActivity() {
     fun openGallery(source: FeedSource) = push(GridFragment.create(source, root = false))
 
     fun openBackup() = push(BackupFragment())
+
+    /** Menu → Source: the list of sources, on the main screen. */
+    fun openSources() = push(SourcesFragment())
 
     fun goBack() {
         if (fm.backStackEntryCount > 0) fm.popBackStack() else showHome()

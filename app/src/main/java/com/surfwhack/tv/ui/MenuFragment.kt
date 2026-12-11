@@ -44,11 +44,7 @@ class MenuFragment : Fragment(), KeyHandler {
         view.setOnClickListener { main.closeMenu() }
 
         addSection("Browse")
-        add({ "🌐  Source: ${prefs.provider.label}" }) {
-            val next = main.nextProvider()
-            if (next == prefs.provider) main.toast("No other sources are on (Menu → Manage sources)")
-            else main.switchProvider(next)
-        }
+        add({ "🌐  Source: ${prefs.provider.label}" }) { main.openSources() }
         add({ main.accountLabel() }) { main.openAccount() }
         add({ "🏠  Explore" }) { main.closeMenu(); main.showHome() }
         add({ "🧭  Browse ${prefs.provider.label}" }) { main.openNavigatorHome() }

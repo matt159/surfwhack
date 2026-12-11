@@ -134,3 +134,47 @@ class BrowseMenuTest {
         assertFalse(a.supportFragmentManager.findFragmentById(R.id.content) is NavFragment)
     }
 }
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [28])
+class SourcesListTest {
+    private fun idle() = shadowOf(Looper.getMainLooper()).idle()
+
+    private fun rows(f: SourcesFragment): List<TextView> {
+        val out = ArrayList<TextView>()
+        fun walk(v: android.view.View) {
+            if (v is TextView && v.isClickable) out += v
+            if (v is android.view.ViewGroup) (0 until v.childCount).forEach { walk(v.getChildAt(it)) }
+        }
+        walk(f.requireView())
+        return out
+    }
+
+    @Test
+    fun sourceRowShowsTheListAndPickingOneSwitches() {
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        idle()
+        a.openMenu(); idle()
+        val menu = a.supportFragmentManager.findFragmentById(R.id.overlay) as MenuFragment
+        val items = menu.requireView().findViewById<LinearLayout>(R.id.items)
+        (0 until items.childCount).map { items.getChildAt(it) }.filterIsInstance<TextView>()
+            .first { it.isClickable && it.text.startsWith("🌐") }.performClick(); idle()
+        // A list, not a toggle: still on Redgifs
+        val list = a.supportFragmentManager.findFragmentById(R.id.content) as SourcesFragment
+        assertTrue(a.app.prefs.provider == com.surfwhack.tv.data.ProviderId.REDGIFS)
+        val labels = rows(list).map { it.text.toString() }
+        assertTrue(labels.toString(), labels.any { it.contains("Redgifs") && it.startsWith("✓") })
+        assertTrue(labels.toString(), labels.any { it.contains("4chan") && it.startsWith("🔒") })
+        assertTrue(labels.toString(), labels.any { it.contains("Reddit") })
+
+        // Picking 4chan asks for the PIN, then shows 4chan's Explore page
+        rows(list).first { it.text.contains("4chan") }.performClick(); idle()
+        assertTrue(a.supportFragmentManager.findFragmentById(R.id.lock) is PasscodeFragment)
+        for (c in listOf(KeyEvent.KEYCODE_4, KeyEvent.KEYCODE_2, KeyEvent.KEYCODE_8, KeyEvent.KEYCODE_8)) {
+            a.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, c)); a.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, c)); idle()
+        }
+        assertTrue(a.app.prefs.provider == com.surfwhack.tv.data.ProviderId.FOURCHAN)
+        assertTrue(a.supportFragmentManager.findFragmentById(R.id.content).let { it is ViewerFragment || it is GridFragment })
+        assertFalse(a.isFinishing)
+    }
+}
