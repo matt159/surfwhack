@@ -264,7 +264,7 @@ class GridFragment : Fragment(), KeyHandler, Feed.Listener {
                 if (app.prefs.isFavourite(item)) append("♥ ")
                 append(if (item.kind == MediaKind.VIDEO) (if (item.hasAudio) "▶ 🔊" else "▶") else "IMG")
             }
-            label.text = item.creatorDisplay + if (item.title.isNotBlank()) " · ${item.title}" else ""
+            label.text = (if (item.replies > 0) "💬 ${item.replies}  " else "") + item.creatorDisplay + if (item.title.isNotBlank()) " · ${item.title}" else ""
         }
     }
 

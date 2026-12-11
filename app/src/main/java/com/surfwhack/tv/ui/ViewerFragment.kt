@@ -290,6 +290,7 @@ class ViewerFragment : Fragment(), KeyHandler, Feed.Listener {
         val fourChan = item.provider == ProviderId.FOURCHAN
         subText.text = buildString {
             append(item.creatorDisplay)
+            if (item.replies > 0) append("   ·   💬 ").append(item.replies).append(if (item.replies == 1) " reply" else " replies")
             if (following) append("  ★")
             if (item.niches.isNotEmpty() && !fourChan) append("   ·   ").append(item.niches.take(3).joinToString(", ") { item.groupName(it) })
             if (item.kind == MediaKind.VIDEO) {

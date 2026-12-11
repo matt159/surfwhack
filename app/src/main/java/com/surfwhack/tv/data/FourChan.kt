@@ -93,6 +93,13 @@ class FourChanApi(private val http: OkHttpClient) {
             val op = posts.optJSONObject(0)
             val threadTitle = op?.let { clean(it.optString("sub")).ifEmpty { firstLine(clean(it.optString("com"))) } }.orEmpty()
             val creatorName = "/$board/" + if (threadTitle.isNotEmpty()) " · ${threadTitle.take(70)}" else " · thread $no"
+            // Replies per post: each post that links ">>no" counts once for that post.
+            val replies = HashMap<Long, Int>()
+            for (i in 0 until posts.length()) {
+                val com = posts.optJSONObject(i)?.optString("com").orEmpty()
+                if (com.isEmpty()) continue
+                QUOTE.findAll(com).map { it.groupValues[1].toLong() }.toSet().forEach { replies[it] = (replies[it] ?: 0) + 1 }
+            }
             val out = ArrayList<MediaItem>()
             for (i in 0 until posts.length()) {
                 val p = posts.optJSONObject(i) ?: continue
@@ -120,6 +127,7 @@ class FourChanApi(private val http: OkHttpClient) {
                         durationSec = 0f,
                         provider = ProviderId.FOURCHAN,
                         creatorName = creatorName,
+                        replies = replies[p.optLong("no")] ?: 0,
                     )
                 )
             }
@@ -137,6 +145,11 @@ class FourChanApi(private val http: OkHttpClient) {
             .joinToString("\n")
     }
 
+    private companion object {
+        /** A same-thread reply link in a comment's HTML: <a href="#p12345" class="quotelink">. */
+        val QUOTE = Regex("""href="#p(\d+)"""")
+    }
+
     private fun firstLine(text: String) = text.lineSequence().firstOrNull { it.isNotBlank() }?.take(200).orEmpty()
 }
 
@@ -148,8 +161,8 @@ class FourChanProvider(private val api: FourChanApi) : Provider {
     override val canFollowCreators = false // threads expire within hours
     override val hasCreatorSearch = false
 
-    /** Explore when not following-only: the boards made for short clips. */
-    private val defaultBoards = listOf("gif", "wsg")
+    /** Explore when not following-only. */
+    private val defaultBoards = listOf("b", "gif", "hc", "s")
 
     private fun sorted(threads: List<FourChanApi.Thread>, sort: SortMode) = when (sort) {
         SortMode.HOT -> threads // 4chan's bump order
@@ -174,13 +187,33 @@ class FourChanProvider(private val api: FourChanApi) : Provider {
         Page(items, if (page < matches.size) page + 1 else null)
     }
 
+    /**
+     * Explore: the files people reply to most. Each page reads the next-busiest thread on
+     * every board (ranked once, by reply count) and returns their replied-to files, most
+     * replies first.
+     */
+    private fun mostRepliedStream(boards: List<String>): MediaStream {
+        var ranked: List<List<FourChanApi.Thread>>? = null
+        return MediaStream(0) { page, _ ->
+            val lists = ranked ?: boards.map { b ->
+                runCatching { api.catalog(b) }.getOrDefault(emptyList()).sortedByDescending { it.replies }
+            }.also { ranked = it }
+            val batch = lists.mapNotNull { it.getOrNull(page - 1) }
+            if (batch.isEmpty()) return@MediaStream Page(emptyList(), null)
+            val items = batch.flatMap { t -> runCatching { api.thread(t.board, t.no) }.getOrDefault(emptyList()) }
+                .filter { it.replies > 0 }
+                .sortedByDescending { it.replies }
+            Page(items, if (lists.any { it.size > page }) page + 1 else null)
+        }
+    }
+
     override fun streams(source: FeedSource, prefs: Prefs, followed: List<Followable>): List<MediaStream> {
         val sort = prefs.sort
         val boards = followed.filter { it.type == Followable.Type.NICHE }.map { it.id }
         return when (source) {
             FeedSource.Explore -> {
                 val list = if (prefs.followingOnly) boards else defaultBoards
-                list.map { boardStream(it, sort) }
+                if (list.isEmpty()) emptyList() else listOf(mostRepliedStream(list))
             }
             is FeedSource.Niche -> listOf(boardStream(source.nicheId, sort))
             is FeedSource.Creator -> {

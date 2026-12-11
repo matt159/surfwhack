@@ -43,6 +43,8 @@ data class MediaItem(
     val provider: ProviderId = ProviderId.REDGIFS,
     /** How to show [creator]; empty means "@creator". */
     val creatorName: String = "",
+    /** 4chan: how many posts in the thread reply to this one (not saved; it changes). */
+    val replies: Int = 0,
 ) {
     val key get() = id
     val creatorDisplay get() = creatorName.ifEmpty { "@$creator" }

@@ -120,7 +120,8 @@ class Feed(
                         val m = l.getOrNull(i) ?: continue
                         if (accept(m) && seen.add(m.key)) fresh.add(m)
                     }
-                    if (prefs.shuffle && source == FeedSource.Explore && prefs.followingOnly) fresh.shuffle()
+                    // 4chan Explore is ranked by replies, so leave its order alone.
+                    if (prefs.shuffle && source == FeedSource.Explore && prefs.followingOnly && prefs.provider == ProviderId.REDGIFS) fresh.shuffle()
                     items.addAll(fresh)
                     added += fresh.size
                     if (added > 0) notifyChanged()

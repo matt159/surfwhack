@@ -179,7 +179,7 @@ class BrowseFragment : Fragment(), KeyHandler {
         if (query.isEmpty()) {
             val t = trending.filter { it.storeKey !in followedKeys }
             if (t.isNotEmpty()) {
-                rows += Row.Header(if (provider.id == ProviderId.FOURCHAN) "Clip boards" else "Trending niches")
+                rows += Row.Header(if (provider.id == ProviderId.FOURCHAN) "Explore boards" else "Trending niches")
                 t.forEach { rows += Row.Item(it) }
             }
             rows += Row.Header("All ${provider.groupNoun}s")
@@ -275,7 +275,7 @@ class BrowseFragment : Fragment(), KeyHandler {
                 is Row.SearchClips -> {
                     v.findViewById<TextView>(R.id.name).text = "🔍  Search clips for \"${r.text}\""
                     v.findViewById<TextView>(R.id.meta).text =
-                        if (provider.id == ProviderId.FOURCHAN) "Threads whose subject or opening post match (followed boards, or /gif/ and /wsg/)"
+                        if (provider.id == ProviderId.FOURCHAN) "Threads whose subject or opening post match (followed boards, or /b/ /gif/ /hc/ /s/)"
                         else "Clips whose tags or description match"
                     v.findViewById<View>(R.id.star).visibility = View.GONE
                     v.findViewById<View>(R.id.row).setOnClickListener { main.openFeed(FeedSource.Search(r.text, provider.id)) }
