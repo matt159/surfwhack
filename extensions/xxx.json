@@ -1,10 +1,10 @@
 {
-  "schema": 1,
+  "schema": 2,
   "id": "XXXTUBE",
   "name": "X-X-X.tube",
   "prefix": "xxt:",
-  "version": 2,
-  "description": "Scrapes x-x-x.tube listings, categories, models and search. Rows play the site's preview clip (data-preview); the full video is behind /login-required/ and robots-disallowed /get_file/ paths, so this extension browses and previews rather than streaming the source file.",
+  "version": 1,
+  "description": "Scrapes x-x-x.tube listings, categories, models and search. Rows play the real video by lazily reading each video page for its flashvars/og:video URL. Media requests carry the site Referer so the CDN does not block hotlinks.",
   "type": "html",
   "baseUrl": "https://x-x-x.tube",
   "minIntervalMs": 2000,
@@ -13,6 +13,9 @@
   "groupNoun": "category",
   "creatorNoun": "model",
   "robots": true,
+  "mediaHeaders": {
+    "Referer": "https://x-x-x.tube/"
+  },
   "sort": {
     "NEW": "post_date",
     "HOT": "video_viewed",
@@ -25,60 +28,140 @@
     "explore": {
       "url": "/videos/?page={page}&by={sort}",
       "paging": { "type": "page", "start": 1, "maxPages": 50 },
-      "items": "div.thumb, div.video-item, article.video",
+      "items": "div.thumb",
       "fields": {
         "id": { "value": "a@href", "regex": "/videos/(\\d+)/" },
+        "url": "a@href",
+        "kind": "=video",
         "title": "a@title",
-        "video": "@data-preview",
         "image": "img@src",
         "thumb": "img@src",
-        "poster": "img@src",
-        "meta": ".duration",
+        "duration": ".duration",
         "creator": { "value": "a[href^='/models/']@href", "regex": "/models/([^/]+)/" }
+      },
+      "detail": {
+        "url": "{url}",
+        "headers": { "Referer": "{baseUrl}/" },
+        "fields": {
+          "video": [
+            "script@js:flashvars.video_url",
+            "script@js:flashvars.video_alt_url",
+            "script@js:flashvars.video_alt_url2",
+            "meta[property='og:video']@content",
+            "video source@src"
+          ],
+          "poster": [
+            "script@js:flashvars.preview_url",
+            "meta[property='og:image']@content"
+          ],
+          "duration": "meta[property='video:duration']@content"
+        },
+        "lazy": true,
+        "cacheTtl": "session"
       }
     },
     "group": {
       "url": "/categories/{group}/?page={page}&by={sort}",
       "paging": { "type": "page", "start": 1, "maxPages": 50 },
-      "items": "div.thumb, div.video-item, article.video",
+      "items": "div.thumb",
       "fields": {
         "id": { "value": "a@href", "regex": "/videos/(\\d+)/" },
+        "url": "a@href",
+        "kind": "=video",
         "title": "a@title",
-        "video": "@data-preview",
         "image": "img@src",
         "thumb": "img@src",
-        "poster": "img@src",
-        "meta": ".duration",
+        "duration": ".duration",
         "creator": { "value": "a[href^='/models/']@href", "regex": "/models/([^/]+)/" }
+      },
+      "detail": {
+        "url": "{url}",
+        "headers": { "Referer": "{baseUrl}/" },
+        "fields": {
+          "video": [
+            "script@js:flashvars.video_url",
+            "script@js:flashvars.video_alt_url",
+            "script@js:flashvars.video_alt_url2",
+            "meta[property='og:video']@content",
+            "video source@src"
+          ],
+          "poster": [
+            "script@js:flashvars.preview_url",
+            "meta[property='og:image']@content"
+          ],
+          "duration": "meta[property='video:duration']@content"
+        },
+        "lazy": true,
+        "cacheTtl": "session"
       }
     },
     "creator": {
       "url": "/models/{creator}/?page={page}&by={sort}",
       "paging": { "type": "page", "start": 1, "maxPages": 50 },
-      "items": "div.thumb, div.video-item, article.video",
+      "items": "div.thumb",
       "fields": {
         "id": { "value": "a@href", "regex": "/videos/(\\d+)/" },
+        "url": "a@href",
+        "kind": "=video",
         "title": "a@title",
-        "video": "@data-preview",
         "image": "img@src",
         "thumb": "img@src",
-        "poster": "img@src",
-        "meta": ".duration"
+        "duration": ".duration"
+      },
+      "detail": {
+        "url": "{url}",
+        "headers": { "Referer": "{baseUrl}/" },
+        "fields": {
+          "video": [
+            "script@js:flashvars.video_url",
+            "script@js:flashvars.video_alt_url",
+            "script@js:flashvars.video_alt_url2",
+            "meta[property='og:video']@content",
+            "video source@src"
+          ],
+          "poster": [
+            "script@js:flashvars.preview_url",
+            "meta[property='og:image']@content"
+          ],
+          "duration": "meta[property='video:duration']@content"
+        },
+        "lazy": true,
+        "cacheTtl": "session"
       }
     },
     "search": {
       "url": "/search/{query}/?page={page}&by={sort}",
       "paging": { "type": "page", "start": 1, "maxPages": 50 },
-      "items": "div.thumb, div.video-item, article.video",
+      "items": "div.thumb",
       "fields": {
         "id": { "value": "a@href", "regex": "/videos/(\\d+)/" },
+        "url": "a@href",
+        "kind": "=video",
         "title": "a@title",
-        "video": "@data-preview",
         "image": "img@src",
         "thumb": "img@src",
-        "poster": "img@src",
-        "meta": ".duration",
+        "duration": ".duration",
         "creator": { "value": "a[href^='/models/']@href", "regex": "/models/([^/]+)/" }
+      },
+      "detail": {
+        "url": "{url}",
+        "headers": { "Referer": "{baseUrl}/" },
+        "fields": {
+          "video": [
+            "script@js:flashvars.video_url",
+            "script@js:flashvars.video_alt_url",
+            "script@js:flashvars.video_alt_url2",
+            "meta[property='og:video']@content",
+            "video source@src"
+          ],
+          "poster": [
+            "script@js:flashvars.preview_url",
+            "meta[property='og:image']@content"
+          ],
+          "duration": "meta[property='video:duration']@content"
+        },
+        "lazy": true,
+        "cacheTtl": "session"
       }
     }
   },
@@ -86,12 +169,12 @@
     "list": {
       "url": "/categories/?page={page}",
       "paging": { "type": "page", "start": 1, "maxPages": 50 },
-      "items": "div.thumb, div.category, li.category",
+      "items": "div.thumb",
       "fields": {
         "id": { "value": "a@href", "regex": "/categories/([^/]+)/" },
         "name": "a@title",
         "image": "img@src",
-        "meta": ".count, .video-count"
+        "meta": ".info-thumb"
       }
     }
   }
