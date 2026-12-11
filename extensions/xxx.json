@@ -1,0 +1,90 @@
+{
+  "schema": 1,
+  "id": "XXXTUBE",
+  "name": "X-X-X.tube",
+  "prefix": "xxt:",
+  "version": 1,
+  "description": "Scrapes x-x-x.tube listings, categories, models and search. Shows video thumbnails and metadata. The actual video files are behind /login-required/ and robots-disallowed /get_file/ paths, so this extension can browse but cannot stream or download the source media.",
+  "type": "html",
+  "baseUrl": "https://x-x-x.tube",
+  "minIntervalMs": 2000,
+  "locked": true,
+  "followCreators": true,
+  "groupNoun": "category",
+  "creatorNoun": "model",
+  "robots": true,
+  "sort": {
+    "NEW": "post_date",
+    "HOT": "video_viewed",
+    "TOP_ALL": "rating",
+    "TOP_MONTH": "rating_month",
+    "TOP_WEEK": "rating_week",
+    "default": "post_date"
+  },
+  "feeds": {
+    "explore": {
+      "url": "/videos/?page={page}&by={sort}",
+      "paging": { "type": "page", "start": 1, "maxPages": 50 },
+      "items": "div.thumb, div.video-item, article.video",
+      "fields": {
+        "id": { "value": "a@href", "regex": "/videos/(\\d+)/" },
+        "title": "a@title",
+        "image": "img@src",
+        "thumb": "img@src",
+        "meta": ".duration",
+        "creator": { "value": "a[href^='/models/']@href", "regex": "/models/([^/]+)/" }
+      }
+    },
+    "group": {
+      "url": "/categories/{group}/?page={page}&by={sort}",
+      "paging": { "type": "page", "start": 1, "maxPages": 50 },
+      "items": "div.thumb, div.video-item, article.video",
+      "fields": {
+        "id": { "value": "a@href", "regex": "/videos/(\\d+)/" },
+        "title": "a@title",
+        "image": "img@src",
+        "thumb": "img@src",
+        "meta": ".duration",
+        "creator": { "value": "a[href^='/models/']@href", "regex": "/models/([^/]+)/" }
+      }
+    },
+    "creator": {
+      "url": "/models/{creator}/?page={page}&by={sort}",
+      "paging": { "type": "page", "start": 1, "maxPages": 50 },
+      "items": "div.thumb, div.video-item, article.video",
+      "fields": {
+        "id": { "value": "a@href", "regex": "/videos/(\\d+)/" },
+        "title": "a@title",
+        "image": "img@src",
+        "thumb": "img@src",
+        "meta": ".duration"
+      }
+    },
+    "search": {
+      "url": "/search/{query}/?page={page}&by={sort}",
+      "paging": { "type": "page", "start": 1, "maxPages": 50 },
+      "items": "div.thumb, div.video-item, article.video",
+      "fields": {
+        "id": { "value": "a@href", "regex": "/videos/(\\d+)/" },
+        "title": "a@title",
+        "image": "img@src",
+        "thumb": "img@src",
+        "meta": ".duration",
+        "creator": { "value": "a[href^='/models/']@href", "regex": "/models/([^/]+)/" }
+      }
+    }
+  },
+  "groups": {
+    "list": {
+      "url": "/categories/?page={page}",
+      "paging": { "type": "page", "start": 1, "maxPages": 50 },
+      "items": "div.thumb, div.category, li.category",
+      "fields": {
+        "id": { "value": "a@href", "regex": "/categories/([^/]+)/" },
+        "name": "a@title",
+        "image": "img@src",
+        "meta": ".count, .video-count"
+      }
+    }
+  }
+}
