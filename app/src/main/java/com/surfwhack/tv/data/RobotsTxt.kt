@@ -1,5 +1,16 @@
 package com.surfwhack.tv.data
 
+import android.util.Log
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+
 /**
  * A site's robots.txt, read as RFC 9309 says, for deciding whether the app may fetch a page.
  *
@@ -89,5 +100,71 @@ class RobotsTxt private constructor(
             if (anchored) sb.append("$")
             return Regex(sb.toString())
         }
+    }
+}
+
+/**
+ * Downloads and caches robots.txt per site (scheme + host + port), for [HtmlClient] and for
+ * [JsonClient]s that are asked to obey it. A 4xx robots.txt means no restrictions; a server
+ * error or no connection means nothing may be fetched for now (retried after 10 minutes).
+ */
+class RobotsGate(private val http: OkHttpClient, private val siteName: String) {
+    private val lock = Mutex()
+    private val cache = HashMap<String, Pair<Long, RobotsTxt>>()
+
+    private fun origin(url: HttpUrl) = "${url.scheme}://${url.host}:${url.port}"
+
+    /** Whether [url]'s robots.txt is cached (so asking won't make a request). */
+    suspend fun isCached(url: HttpUrl) = lock.withLock {
+        cache[origin(url)]?.let { System.currentTimeMillis() < it.first } == true
+    }
+
+    suspend fun rulesFor(url: HttpUrl): RobotsTxt = lock.withLock {
+        val key = origin(url)
+        cache[key]?.takeIf { System.currentTimeMillis() < it.first }?.let { return@withLock it.second }
+        val robotsUrl = url.newBuilder().encodedPath("/robots.txt").query(null).fragment(null).build()
+        val (rules, keepMs) = try {
+            withContext(Dispatchers.IO) {
+                http.newCall(Request.Builder().url(robotsUrl).build()).execute().use { r ->
+                    when {
+                        r.isSuccessful -> RobotsTxt.parse(readRobots(r), HtmlClient.ROBOTS_AGENT) to DAY_MS
+                        r.code in 400..499 -> RobotsTxt.ALLOW_ALL to DAY_MS
+                        else -> {
+                            Log.w(JsonClient.TAG, "$siteName robots.txt: HTTP ${r.code}; not fetching until it can be read")
+                            RobotsTxt.DISALLOW_ALL to RETRY_MS
+                        }
+                    }
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(JsonClient.TAG, "$siteName robots.txt unreachable: ${e.message}")
+            RobotsTxt.DISALLOW_ALL to RETRY_MS
+        }
+        cache[key] = (System.currentTimeMillis() + keepMs) to rules
+        rules
+    }
+
+    /** Throws [ApiException] if robots.txt forbids [url]. */
+    suspend fun check(url: HttpUrl): RobotsTxt {
+        val rules = rulesFor(url)
+        val pathAndQuery = url.encodedPath + (url.encodedQuery?.let { "?$it" } ?: "")
+        if (!rules.isAllowed(pathAndQuery)) {
+            Log.w(JsonClient.TAG, "$siteName: robots.txt disallows $pathAndQuery")
+            throw ApiException("$siteName doesn't allow apps to read that page (robots.txt).")
+        }
+        return rules
+    }
+
+    private fun readRobots(r: Response): String {
+        val source = r.body?.source() ?: return ""
+        source.request(512L * 1024) // RFC 9309: at least 500 KiB is read; the rest is ignored
+        return source.buffer.readUtf8(minOf(source.buffer.size, 512L * 1024))
+    }
+
+    private companion object {
+        const val DAY_MS = 24 * 3_600_000L
+        const val RETRY_MS = 10 * 60_000L
     }
 }

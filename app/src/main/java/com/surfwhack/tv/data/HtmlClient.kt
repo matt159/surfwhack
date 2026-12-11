@@ -50,7 +50,7 @@ class HtmlClient(
     private val client: OkHttpClient = http.newBuilder().followRedirects(false).followSslRedirects(false).build()
     private val gate = Mutex()
     private var lastRequestAt = 0L
-    private val robotsCache = HashMap<String, Pair<Long, RobotsTxt>>()
+    private val robotsGate = RobotsGate(http, siteName)
 
     /** [pathOrUrl] (relative to the site, or absolute) with [params], if it's on an allowed host. */
     fun resolve(pathOrUrl: String, params: Map<String, String?> = emptyMap()): HttpUrl {
@@ -139,36 +139,15 @@ class HtmlClient(
         if (wait > 0) delay(wait)
     }
 
-    /** Called with [gate] held. */
+    /** Called with [gate] held: robots.txt for [url]'s site, downloading it (paced) if needed. */
     private suspend fun robotsFor(url: HttpUrl): RobotsTxt {
-        val origin = "${url.scheme}://${url.host}:${url.port}"
-        robotsCache[origin]?.takeIf { System.currentTimeMillis() < it.first }?.let { return it.second }
+        if (robotsGate.isCached(url)) return robotsGate.rulesFor(url)
         pace(RobotsTxt.ALLOW_ALL)
-        val robotsUrl = url.newBuilder().encodedPath("/robots.txt").query(null).fragment(null).build()
-        val (rules, keepMs) = try {
-            withContext(Dispatchers.IO) {
-                http.newCall(Request.Builder().url(robotsUrl).build()).execute().use { r -> // (redirects followed for robots.txt)
-                    when {
-                        r.isSuccessful -> RobotsTxt.parse(readCapped(r, 512 * 1024).toString(Charsets.UTF_8), ROBOTS_AGENT) to DAY_MS
-                        // No robots.txt (or not for us to see): no restrictions.
-                        r.code in 400..499 -> RobotsTxt.ALLOW_ALL to DAY_MS
-                        else -> {
-                            Log.w(JsonClient.TAG, "$siteName robots.txt: HTTP ${r.code}; not fetching until it can be read")
-                            RobotsTxt.DISALLOW_ALL to RETRY_MS
-                        }
-                    }
-                }
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.w(JsonClient.TAG, "$siteName robots.txt unreachable: ${e.message}")
-            RobotsTxt.DISALLOW_ALL to RETRY_MS
+        try {
+            return robotsGate.rulesFor(url)
         } finally {
             lastRequestAt = System.currentTimeMillis()
         }
-        robotsCache[origin] = (System.currentTimeMillis() + keepMs) to rules
-        return rules
     }
 
     /** Called with [gate] held. */
@@ -229,8 +208,6 @@ class HtmlClient(
     companion object {
         /** The name robots.txt rules can address this app by ("User-agent: SurfWhack"). */
         const val ROBOTS_AGENT = "surfwhack"
-        private const val DAY_MS = 24 * 3_600_000L
-        private const val RETRY_MS = 10 * 60_000L
         private const val MAX_REDIRECTS = 5
         private val NEXT_TEXTS = setOf("next", "next page", "next ›", "next »", "next >", "›", "»", "older posts", "older")
     }

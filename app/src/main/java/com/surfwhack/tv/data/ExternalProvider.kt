@@ -51,12 +51,21 @@ class JsonClient(
     private val siteName: String,
     private val minIntervalMs: Long = 1_000,
     private val headers: Map<String, String> = emptyMap(),
+    /** Other hosts that absolute URLs may point at (the base URL's host is always allowed). */
+    private val extraHosts: Set<String> = emptySet(),
+    /** If set, robots.txt is checked (and its Crawl-delay kept) before every request. */
+    private val robots: RobotsGate? = null,
 ) {
+    private val baseHost = baseUrl.toHttpUrl().host
+
     private val gate = Mutex()
     private var lastRequestAt = 0L
 
     suspend fun getObject(path: String, params: Map<String, String?> = emptyMap()): JSONObject =
         parse(path, params) as? JSONObject ?: throw ApiException("$siteName sent unexpected data")
+
+    /** Whatever the response is: a JSONObject or a JSONArray. */
+    suspend fun getAny(path: String, params: Map<String, String?> = emptyMap()): Any = parse(path, params)
 
     suspend fun getArray(path: String, params: Map<String, String?> = emptyMap()): JSONArray =
         parse(path, params) as? JSONArray ?: throw ApiException("$siteName sent unexpected data")
@@ -76,11 +85,16 @@ class JsonClient(
     }
 
     private suspend fun get(path: String, params: Map<String, String?>): String = gate.withLock {
-        val wait = minIntervalMs - (System.currentTimeMillis() - lastRequestAt)
-        if (wait > 0) delay(wait)
-        val url = (baseUrl.trimEnd('/') + "/" + path.trimStart('/')).toHttpUrl().newBuilder().apply {
+        // Absolute URLs (e.g. a "next page" link) must stay on the allowed hosts.
+        val target = if (path.startsWith("http://") || path.startsWith("https://")) path.toHttpUrl().also {
+            if (it.host != baseHost && it.host !in extraHosts) throw ApiException("$siteName: ${it.host} isn't part of this site")
+        } else (baseUrl.trimEnd('/') + "/" + path.trimStart('/')).toHttpUrl()
+        val url = target.newBuilder().apply {
             params.forEach { (k, v) -> if (v != null) addQueryParameter(k, v) }
         }.build()
+        val crawlDelayMs = robots?.check(url)?.crawlDelaySeconds?.let { (it * 1000).toLong() } ?: 0L
+        val wait = maxOf(minIntervalMs, crawlDelayMs) - (System.currentTimeMillis() - lastRequestAt)
+        if (wait > 0) delay(wait)
         try {
             withContext(Dispatchers.IO) {
                 val req = Request.Builder().url(url).apply { headers.forEach { (k, v) -> header(k, v) } }.build()

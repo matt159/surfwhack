@@ -114,7 +114,8 @@ class MenuFragment : Fragment(), KeyHandler {
             main.app.feeds.reset(FeedSource.Explore)
             main.toast("History cleared")
         }
-        add({ "🧩  Manage sources" }) { main.openSourceManager() }
+        add({ "🧩  Extensions" }) { main.openExtensions() }
+        add({ "🎛  Manage sources" }) { main.openSourceManager() }
         add({ "❔  Controls" }) { showHelp() }
         add({ "⬆  Check for updates (you have build ${main.app.updater.installedVersion})" }) { main.checkForUpdate(manual = true) }
         add({ "🔔  Check for updates on start: ${onOff(prefs.autoUpdateCheck)}" }) { prefs.autoUpdateCheck = !prefs.autoUpdateCheck }

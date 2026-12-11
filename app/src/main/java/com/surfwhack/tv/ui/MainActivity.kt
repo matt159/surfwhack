@@ -10,6 +10,9 @@ import android.provider.Settings
 import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
 import com.surfwhack.tv.data.ProviderId
+import com.surfwhack.tv.data.ExtensionException
+import com.surfwhack.tv.data.ExtensionSpec
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import com.surfwhack.tv.data.Updater
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -283,6 +286,85 @@ class MainActivity : FragmentActivity() {
             }
             .setNegativeButton("Cancel", null)
             .show()
+    }
+
+    /**
+     * Menu → Extensions: the sources described in the repo's extensions/ folder. Pick one to
+     * install, update or remove it. Behind the source PIN.
+     */
+    fun openExtensions() {
+        if (!app.providerLock.isUnlocked) {
+            fm.beginTransaction().replace(R.id.lock, PasscodeFragment.forExtensions()).commitNow()
+            return
+        }
+        toast("Loading extensions…")
+        lifecycleScope.launch {
+            val catalog = try {
+                app.extensions.catalog()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                toast(e.message ?: "Couldn't load extensions")
+                null
+            }
+            // Installed ones no longer in the repo are still listed, so they can be removed.
+            val entries = ArrayList<Pair<String, () -> Unit>>()
+            catalog?.forEach { c ->
+                val spec = c.spec
+                if (spec == null) {
+                    entries += "⚠  ${c.file}: ${c.error}" to { toast("${c.file} can't be used: ${c.error}") }
+                    return@forEach
+                }
+                val inst = app.extensions.get(spec.id)
+                val status = when {
+                    inst == null -> ""
+                    inst.spec.version < spec.version -> "   ⬆ update (v${inst.spec.version} → v${spec.version})"
+                    else -> "   ✓ installed"
+                }
+                entries += "${spec.name}  v${spec.version}$status" to { extensionDetails(spec, c.text, inst != null) }
+            }
+            app.extensions.all.filter { i -> catalog?.none { it.spec?.id == i.spec.id } != false }.forEach { i ->
+                entries += "${i.spec.name}  v${i.spec.version}   ✓ installed (not in repo)" to { extensionDetails(i.spec, null, true) }
+            }
+            if (entries.isEmpty()) { toast("No extensions in the repo's extensions/ folder yet"); return@launch }
+            AlertDialog.Builder(this@MainActivity, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("Extensions")
+                .setItems(entries.map { it.first }.toTypedArray()) { _, i -> entries[i].second() }
+                .setNegativeButton("Close", null)
+                .show()
+        }
+    }
+
+    private fun extensionDetails(spec: ExtensionSpec, text: String?, installed: Boolean) {
+        val host = spec.baseUrl.toHttpUrlOrNull()?.host ?: spec.baseUrl
+        val b = AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle("${spec.name}  v${spec.version}")
+            .setMessage(buildString {
+                if (spec.description.isNotBlank()) append(spec.description).append("\n\n")
+                append("Site: ").append(host).append("  ·  ").append(if (spec.type == ExtensionSpec.Type.JSON) "API (JSON)" else "web pages (HTML)")
+                append("\n").append(if (spec.locked) "Needs the source PIN" else "No PIN needed")
+                append("\nObeys the site's robots.txt and asks at most once every ${spec.minIntervalMs / 1000.0}s.")
+            })
+            .setNegativeButton("Close", null)
+        if (text != null) b.setPositiveButton(if (installed) "Reinstall / update" else "Install") { _, _ ->
+            try {
+                val s = app.extensions.install(text, app.providers)
+                app.prefs.disabledProviders = app.prefs.disabledProviders - s.id
+                toast("Installed ${s.name} — it's in Menu → Source")
+                (fm.findFragmentById(R.id.overlay) as? MenuFragment)?.refresh()
+            } catch (e: ExtensionException) {
+                toast("Couldn't install ${spec.name}: ${e.message}")
+            }
+        }
+        if (installed) b.setNeutralButton("Remove") { _, _ ->
+            app.extensions.uninstall(spec.id, app.providers, app.prefs)
+            app.feeds.reset(FeedSource.Explore)
+            app.feeds.reset(FeedSource.Favourites)
+            app.feeds.reset(FeedSource.History)
+            toast("Removed ${spec.name}")
+            (fm.findFragmentById(R.id.overlay) as? MenuFragment)?.refresh()
+        }
+        b.show()
     }
 
     /** Settings: set, change or remove the passcode. */

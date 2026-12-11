@@ -1,0 +1,98 @@
+{
+  "schema": 1,
+  "id": "NASA",
+  "name": "NASA Images",
+  "prefix": "nasa:",
+  "version": 1,
+  "description": "Public-domain photos and videos from the NASA Image and Video Library (images.nasa.gov). Topics, NASA centres and search.",
+  "type": "json",
+  "baseUrl": "https://images-api.nasa.gov",
+  "hosts": ["images-assets.nasa.gov"],
+  "minIntervalMs": 1000,
+  "locked": false,
+  "followCreators": true,
+  "groupNoun": "topic",
+  "creatorNoun": "NASA centre",
+  "groupLabel": "{name}",
+  "creatorLabel": "NASA {id}",
+  "sort": { "NEW": "recent", "default": "popular" },
+
+  "feeds": {
+    "explore": {
+      "url": "https://images-assets.nasa.gov/{sort}.json",
+      "items": "collection.items",
+      "fields": {
+        "id": "data.0.nasa_id",
+        "kind": "data.0.media_type",
+        "title": "data.0.title",
+        "creator": "data.0.center",
+        "video": "https://images-assets.nasa.gov/video/{data.0.nasa_id|url}/{data.0.nasa_id|url}~orig.mp4",
+        "videoSd": "https://images-assets.nasa.gov/video/{data.0.nasa_id|url}/{data.0.nasa_id|url}~mobile.mp4",
+        "image": "https://images-assets.nasa.gov/image/{data.0.nasa_id|url}/{data.0.nasa_id|url}~orig.jpg",
+        "thumb": "https://images-assets.nasa.gov/{data.0.media_type}/{data.0.nasa_id|url}/{data.0.nasa_id|url}~thumb.jpg"
+      }
+    },
+    "group": {
+      "url": "/search?q={group}&media_type=video,image&page={page}&page_size=50",
+      "paging": { "type": "page", "start": 1, "maxPages": 20 },
+      "items": "collection.items",
+      "fields": {
+        "id": "data.0.nasa_id",
+        "kind": "data.0.media_type",
+        "title": "data.0.title",
+        "creator": "data.0.center",
+        "video": "https://images-assets.nasa.gov/video/{data.0.nasa_id|url}/{data.0.nasa_id|url}~orig.mp4",
+        "videoSd": "https://images-assets.nasa.gov/video/{data.0.nasa_id|url}/{data.0.nasa_id|url}~mobile.mp4",
+        "image": "https://images-assets.nasa.gov/image/{data.0.nasa_id|url}/{data.0.nasa_id|url}~orig.jpg",
+        "thumb": "links.0.href"
+      }
+    },
+    "creator": {
+      "url": "/search?center={creator}&media_type=video,image&page={page}&page_size=50",
+      "paging": { "type": "page", "start": 1, "maxPages": 20 },
+      "items": "collection.items",
+      "fields": {
+        "id": "data.0.nasa_id",
+        "kind": "data.0.media_type",
+        "title": "data.0.title",
+        "creator": "data.0.center",
+        "video": "https://images-assets.nasa.gov/video/{data.0.nasa_id|url}/{data.0.nasa_id|url}~orig.mp4",
+        "videoSd": "https://images-assets.nasa.gov/video/{data.0.nasa_id|url}/{data.0.nasa_id|url}~mobile.mp4",
+        "image": "https://images-assets.nasa.gov/image/{data.0.nasa_id|url}/{data.0.nasa_id|url}~orig.jpg",
+        "thumb": "links.0.href"
+      }
+    },
+    "search": {
+      "url": "/search?q={query}&media_type=video,image&page={page}&page_size=50",
+      "paging": { "type": "page", "start": 1, "maxPages": 20 },
+      "items": "collection.items",
+      "fields": {
+        "id": "data.0.nasa_id",
+        "kind": "data.0.media_type",
+        "title": "data.0.title",
+        "creator": "data.0.center",
+        "video": "https://images-assets.nasa.gov/video/{data.0.nasa_id|url}/{data.0.nasa_id|url}~orig.mp4",
+        "videoSd": "https://images-assets.nasa.gov/video/{data.0.nasa_id|url}/{data.0.nasa_id|url}~mobile.mp4",
+        "image": "https://images-assets.nasa.gov/image/{data.0.nasa_id|url}/{data.0.nasa_id|url}~orig.jpg",
+        "thumb": "links.0.href"
+      }
+    }
+  },
+
+  "groups": {
+    "static": [
+      { "id": "apollo", "name": "Apollo", "meta": "Moon missions 1961–1972" },
+      { "id": "artemis", "name": "Artemis", "meta": "Back to the Moon" },
+      { "id": "mars", "name": "Mars", "meta": "Rovers and orbiters" },
+      { "id": "hubble", "name": "Hubble", "meta": "Space telescope" },
+      { "id": "james webb", "name": "James Webb", "meta": "Space telescope" },
+      { "id": "international space station", "name": "Space Station", "meta": "Life in orbit" },
+      { "id": "earth", "name": "Earth", "meta": "Our planet from above" },
+      { "id": "rocket launch", "name": "Launches", "meta": "Lift-off" },
+      { "id": "space shuttle", "name": "Space Shuttle", "meta": "1981–2011" },
+      { "id": "spacewalk", "name": "Spacewalks", "meta": "EVAs" },
+      { "id": "nebula", "name": "Nebulae", "meta": "Deep space" },
+      { "id": "aurora", "name": "Aurora", "meta": "Northern and southern lights" }
+    ]
+  }
+}

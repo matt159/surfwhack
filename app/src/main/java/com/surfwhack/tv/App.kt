@@ -20,6 +20,7 @@ import com.surfwhack.tv.data.FeedStore
 import com.surfwhack.tv.data.FourChanApi
 import com.surfwhack.tv.data.ProviderLock
 import com.surfwhack.tv.data.Providers
+import com.surfwhack.tv.data.ExtensionStore
 import com.surfwhack.tv.data.RedditApi
 import com.surfwhack.tv.data.RedditProvider
 import com.surfwhack.tv.data.RedgifsProvider
@@ -44,6 +45,7 @@ class App : Application(), ImageLoaderFactory {
     lateinit var feeds: FeedStore; private set
     lateinit var providers: Providers; private set
     lateinit var providerLock: ProviderLock; private set
+    lateinit var extensions: ExtensionStore; private set
     lateinit var history: History; private set
 
     /** Recently played video, kept on disk so ▲ / rewatching doesn't download again. */
@@ -88,6 +90,8 @@ class App : Application(), ImageLoaderFactory {
                 RedditProvider(RedditApi(http, redgifs)),
             )
         )
+        // Installed extensions become sources too (and register their ids before saved data is read).
+        extensions = ExtensionStore(this, http).also { it.loadInstalled(providers) }
         providerLock = ProviderLock(prefs)
         feeds = FeedStore(providers, providerLock, prefs, history, appScope)
     }

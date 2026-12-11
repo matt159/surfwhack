@@ -115,8 +115,12 @@ class PasscodeFragment : Fragment(), KeyHandler {
                             main.app.providerLock.unlock()
                             val target = requireArguments().getString(ARG_TARGET)?.let { ProviderId.find(it) }
                             main.closePasscode()
-                            // No target: opened from Menu → Manage sources.
-                            if (target != null) main.switchProvider(target) else main.openSourceManager()
+                            // No target: opened from Menu → Manage sources or Extensions.
+                            when {
+                                target != null -> main.switchProvider(target)
+                                requireArguments().getString(ARG_NEXT) == NEXT_EXTENSIONS -> main.openExtensions()
+                                else -> main.openSourceManager()
+                            }
                         }
                         Mode.SET -> Unit
                     }
@@ -205,6 +209,8 @@ class PasscodeFragment : Fragment(), KeyHandler {
     companion object {
         private const val ARG_MODE = "mode"
         private const val ARG_TARGET = "target"
+        private const val ARG_NEXT = "next"
+        private const val NEXT_EXTENSIONS = "extensions"
         const val MIN_LEN = 4
         const val MAX_LEN = 8
         private const val MAX_FAILURES = 5
@@ -224,6 +230,9 @@ class PasscodeFragment : Fragment(), KeyHandler {
 
         /** Ask for the source PIN, then open Menu → Manage sources. */
         fun forSourceManager() = PasscodeFragment().apply { arguments = bundleOf(ARG_MODE to Mode.PROVIDER.name) }
+
+        /** Ask for the source PIN, then open Menu → Extensions. */
+        fun forExtensions() = PasscodeFragment().apply { arguments = bundleOf(ARG_MODE to Mode.PROVIDER.name, ARG_NEXT to NEXT_EXTENSIONS) }
 
         /** Ask for the source PIN, then switch to [target]. */
         fun forProvider(target: ProviderId) = PasscodeFragment().apply {

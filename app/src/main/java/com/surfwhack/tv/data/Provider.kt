@@ -164,7 +164,7 @@ class RedgifsProvider(private val api: RedgifsApi) : Provider {
  * one more entry in that list. Redgifs must be included: it's the default.
  */
 class Providers(all: List<Provider>) {
-    private val map: Map<ProviderId, Provider> = LinkedHashMap<ProviderId, Provider>().apply {
+    private val map: MutableMap<ProviderId, Provider> = LinkedHashMap<ProviderId, Provider>().apply {
         all.forEach { p ->
             require(p.id !in this) { "Two providers for ${p.id}" }
             put(p.id, p)
@@ -179,6 +179,17 @@ class Providers(all: List<Provider>) {
     operator fun get(id: ProviderId): Provider = map[id] ?: map.getValue(ProviderId.REDGIFS)
 
     fun has(id: ProviderId) = id in map
+
+    /** Adds or replaces a source while the app runs (installed extensions). */
+    fun put(p: Provider) {
+        require(p.id != ProviderId.REDGIFS) { "Redgifs can't be replaced" }
+        map[p.id] = p
+    }
+
+    /** Removes a source added with [put] (uninstalled extension). */
+    fun remove(id: ProviderId) {
+        if (id != ProviderId.REDGIFS) map.remove(id)
+    }
 
     /** The sources turned on in Menu → Manage sources, in Source-switcher order. */
     fun enabled(prefs: Prefs): List<Provider> = all.filter { prefs.isProviderEnabled(it.id) }
