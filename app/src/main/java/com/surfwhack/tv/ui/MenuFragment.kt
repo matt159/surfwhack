@@ -50,6 +50,7 @@ class MenuFragment : Fragment(), KeyHandler {
             else main.switchProvider(next)
         }
         add({ "🏠  Explore" }) { main.closeMenu(); main.showHome() }
+        add({ "🧭  Browse ${prefs.provider.label}" }) { main.openNavigatorHome() }
         add({ main.app.providers[prefs.provider].browseMenuLabel }) { main.openBrowse() }
         add({ "♥  Favourites (${prefs.favourites.size})" }) { main.openFeed(FeedSource.Favourites) }
         add({ "🕘  History" }) { main.openFeed(FeedSource.History) }

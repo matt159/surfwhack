@@ -18,7 +18,11 @@ import org.json.JSONObject
  */
 class FourChanApi(private val http: OkHttpClient) {
 
-    data class Thread(val board: String, val no: Long, val subject: String, val teaser: String, val replies: Int, val images: Int, val time: Long)
+    data class Thread(
+        val board: String, val no: Long, val subject: String, val teaser: String, val replies: Int, val images: Int, val time: Long,
+        /** The opening post's thumbnail, or "" if it has no file. */
+        val thumb: String = "",
+    )
 
     private val gate = Mutex()
     private var lastRequestAt = 0L
@@ -79,7 +83,8 @@ class FourChanApi(private val http: OkHttpClient) {
                 val images = o.optInt("images") + (if (o.has("tim")) 1 else 0)
                 if (images == 0) continue
                 out.add(Thread(board, o.optLong("no"), clean(o.optString("sub")), clean(o.optString("com")).take(200),
-                    o.optInt("replies"), images, o.optLong("time")))
+                    o.optInt("replies"), images, o.optLong("time"),
+                    if (o.has("tim")) "https://i.4cdn.org/$board/${o.optLong("tim")}s.jpg" else ""))
             }
         }
         catalogCache[board] = System.currentTimeMillis() to out
@@ -252,6 +257,38 @@ class FourChanProvider(private val api: FourChanApi) : Provider {
         /** Threads per board read before Explore shows anything. */
         const val FIRST_SCAN = 5
     }
+
+    // ---- Menu → Browse: boards → a board's threads → the thread's gallery -------------------
+
+    override val hasBrowse = true
+
+    override suspend fun browse(path: String, page: Int): BrowseLevel = when {
+        path.isEmpty() -> {
+            val all = api.boards()
+            val featured = defaultBoards.mapNotNull { b -> all.firstOrNull { it.id == b } }
+            BrowseLevel(
+                listOf(BrowseNode.heading("Explore boards")) + featured.map(::boardTile) +
+                    BrowseNode.heading("All boards") + all.filter { it !in featured }.map(::boardTile)
+            )
+        }
+        path.startsWith("board:") -> {
+            val board = path.removePrefix("board:")
+            val f = Followable(Followable.Type.NICHE, board, "/$board/", provider = ProviderId.FOURCHAN)
+            val threads = api.catalog(board)
+            BrowseLevel(
+                listOf(BrowseNode.gallery("▶  Whole board", FeedSource.Niche(board, "/$board/", ProviderId.FOURCHAN),
+                    "Every thread, one after another", threads.firstOrNull { it.thumb.isNotEmpty() }?.thumb.orEmpty(), follow = f)) +
+                    threads.map { t ->
+                        val title = t.subject.ifEmpty { t.teaser.lineSequence().firstOrNull().orEmpty() }.ifEmpty { "Thread ${t.no}" }
+                        BrowseNode.gallery(title.take(80), FeedSource.Creator("$board/${t.no}", ProviderId.FOURCHAN),
+                            "💬 ${t.replies}   🖼 ${t.images}", t.thumb)
+                    }
+            )
+        }
+        else -> BrowseLevel(emptyList())
+    }
+
+    private fun boardTile(b: Followable) = BrowseNode.folder(b.name, "board:${b.id}", b.meta, follow = b)
 
     override suspend fun featuredGroups(): List<Followable> {
         val all = api.boards()

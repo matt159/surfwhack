@@ -203,6 +203,8 @@ data class Followable(
     val name: String,
     val meta: String = "",
     val provider: ProviderId = ProviderId.REDGIFS,
+    /** Picture for Menu → Browse (not saved). */
+    val image: String = "",
 ) {
     /** NICHE = a Redgifs niche or a 4chan board; CREATOR = a Redgifs creator or a 4chan thread. */
     enum class Type { NICHE, CREATOR }

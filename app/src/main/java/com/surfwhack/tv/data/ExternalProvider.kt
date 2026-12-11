@@ -220,6 +220,24 @@ abstract class ExternalProvider(final override val id: ProviderId) : Provider {
 
     override suspend fun groups(page: Int): Page<Followable> = pagedGroups("", page) { listGroups(it) }
 
+    // ---- Menu → Browse ---------------------------------------------------------------------
+
+    /**
+     * By default Browse lists [listGroups] as tiles (with [Followable.image] as the picture),
+     * each opening that group's gallery. For a deeper layout (forum → category → thread →
+     * gallery), override [browse]: return [BrowseNode.folder] tiles for levels and
+     * [BrowseNode.gallery] tiles for galleries, e.g. a thread tile opening
+     * FeedSource.Creator(threadId, id) or FeedSource.Niche(categoryId, name, id).
+     * Set [hasBrowse] false for sites with nothing to browse.
+     */
+    override val hasBrowse: Boolean get() = true
+
+    override suspend fun browse(path: String, page: Int): BrowseLevel {
+        if (path.isNotEmpty()) return BrowseLevel(emptyList())
+        val p = groups(page)
+        return BrowseLevel(p.items.map { g -> BrowseNode.gallery(g.name, g.source, g.meta, g.image, follow = g) }, p.nextPage)
+    }
+
     override suspend fun searchGroups(query: String, page: Int): Page<Followable> =
         pagedGroups("q:$query", page) { findGroups(query, it) }
 }

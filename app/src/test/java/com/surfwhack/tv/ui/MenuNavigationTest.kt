@@ -111,3 +111,26 @@ class SourceSwitcherTest {
         assertTrue(a.supportFragmentManager.findFragmentById(R.id.lock) is PasscodeFragment)
     }
 }
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [28])
+class BrowseMenuTest {
+    private fun idle() = shadowOf(Looper.getMainLooper()).idle()
+
+    @Test
+    fun browseRowOpensTheNavigator() {
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        idle()
+        a.openMenu(); idle()
+        val menu = a.supportFragmentManager.findFragmentById(R.id.overlay) as MenuFragment
+        val items = menu.requireView().findViewById<LinearLayout>(R.id.items)
+        val row = (0 until items.childCount).map { items.getChildAt(it) }
+            .filterIsInstance<TextView>().first { it.isClickable && it.text.startsWith("🧭") }
+        row.performClick(); idle()
+        assertTrue(a.supportFragmentManager.findFragmentById(R.id.content) is NavFragment)
+        assertFalse(a.isFinishing)
+        // Back returns to where we were.
+        a.goBack(); idle()
+        assertFalse(a.supportFragmentManager.findFragmentById(R.id.content) is NavFragment)
+    }
+}

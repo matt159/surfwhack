@@ -146,6 +146,17 @@ class ExternalProviderTest {
     }
 
     @Test
+    fun defaultBrowseListsGroupsAsGalleries() = kotlinx.coroutines.runBlocking {
+        assertTrue(fake.hasBrowse)
+        val top = fake.browse("", 1)
+        assertEquals(listOf("#cats", "#dogs"), top.nodes.map { it.title })
+        assertEquals(FeedSource.Niche("cats", "#cats", TestSite.ID), top.nodes.first().feed)
+        assertEquals("cats", top.nodes.first().follow?.id)
+        assertEquals(listOf("#birds"), fake.browse("", top.nextPage!!).nodes.map { it.title })
+        assertTrue(fake.browse("somewhere", 1).nodes.isEmpty())
+    }
+
+    @Test
     fun redgifsCantBeTurnedOff() {
         prefs.disabledProviders = setOf(ProviderId.REDGIFS.name, ProviderId.FOURCHAN.name)
         assertTrue(prefs.isProviderEnabled(ProviderId.REDGIFS))

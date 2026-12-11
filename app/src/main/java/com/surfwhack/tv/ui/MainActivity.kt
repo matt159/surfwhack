@@ -376,6 +376,19 @@ class MainActivity : FragmentActivity() {
 
     fun openBrowse() = push(BrowseFragment())
 
+    /** Menu → Browse: the current source's top level of tiles. */
+    fun openNavigatorHome() {
+        val p = app.providers[app.prefs.provider]
+        if (!p.hasBrowse) { toast("${p.id.label} has nothing to browse"); return }
+        openNavigator(p.id, "", "Browse ${p.id.label}")
+    }
+
+    /** One level of Menu → Browse. */
+    fun openNavigator(provider: ProviderId, path: String, title: String) = push(NavFragment.create(provider, path, title))
+
+    /** A Browse tile's media: always as a grid ("gallery"); OK on a tile opens it full screen. */
+    fun openGallery(source: FeedSource) = push(GridFragment.create(source, root = false))
+
     fun openBackup() = push(BackupFragment())
 
     fun goBack() {

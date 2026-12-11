@@ -1,5 +1,8 @@
 package com.surfwhack.tv.data
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+
 /**
  * One paged source of media inside a feed; a feed interleaves several.
  * [ranked]: the feed keeps everything not yet viewed sorted by [MediaItem.replies].
@@ -45,6 +48,15 @@ interface Provider {
      * list when Explore is following-only and nothing is followed.
      */
     fun streams(source: FeedSource, prefs: Prefs, followed: List<Followable>): List<MediaStream>
+
+    /** Menu → Browse: whether this site has a browsable layout ([browse]). */
+    val hasBrowse: Boolean get() = false
+
+    /**
+     * One level of Menu → Browse. [path] is "" for the top level, otherwise a tile's
+     * [BrowseNode.path]; [page] counts from 1 for levels that load more as you scroll.
+     */
+    suspend fun browse(path: String, page: Int): BrowseLevel = BrowseLevel(emptyList())
 
     /** Shown at the top of the browse page with no search text. */
     suspend fun featuredGroups(): List<Followable>
@@ -98,6 +110,47 @@ class RedgifsProvider(private val api: RedgifsApi) : Provider {
             is FeedSource.Search -> types.map { t -> MediaStream(countFor(t, 80)) { p, c -> api.search(source.text, sort, t, p, c) } }
             FeedSource.Favourites, FeedSource.History -> emptyList()
         }
+    }
+
+    // ---- Menu → Browse: niches → a niche (its clips, top creators, related niches) ----------
+
+    override val hasBrowse = true
+
+    override suspend fun browse(path: String, page: Int): BrowseLevel = when {
+        path.isEmpty() -> {
+            val trending = runCatching { api.trendingNiches() }.getOrDefault(emptyList())
+            BrowseLevel(
+                listOf(
+                    BrowseNode.folder("🔥  Trending niches", "trending", "What's popular right now", trending.firstOrNull()?.image.orEmpty()),
+                    BrowseNode.folder("📚  All niches", "all", "Most popular first", trending.getOrNull(1)?.image.orEmpty()),
+                )
+            )
+        }
+        path == "trending" -> BrowseLevel(api.trendingNiches().map(::nicheTile))
+        path == "all" -> api.niches(page).let { BrowseLevel(it.items.map(::nicheTile), it.nextPage) }
+        path.startsWith("niche:") -> nichePage(path.removePrefix("niche:"))
+        else -> BrowseLevel(emptyList())
+    }
+
+    private fun nicheTile(n: Followable) = BrowseNode.folder(n.name, "niche:${n.id}", n.meta, n.image, follow = n)
+
+    private suspend fun nichePage(id: String): BrowseLevel = coroutineScope {
+        val info = async { runCatching { api.nicheInfo(id) }.getOrNull() }
+        val creators = async { runCatching { api.nicheTopCreators(id) }.getOrDefault(emptyList()) }
+        val related = async { runCatching { api.relatedNiches(id) }.getOrDefault(emptyList()) }
+        val i = info.await() ?: RedgifsApi.NicheInfo(id, nicheName(id), "", "")
+        val niche = Followable(Followable.Type.NICHE, id, i.name)
+        val nodes = ArrayList<BrowseNode>()
+        nodes += BrowseNode.gallery("▶  All ${i.name} clips", FeedSource.Niche(id, i.name), i.description.take(120), i.cover, follow = niche)
+        creators.await().takeIf { it.isNotEmpty() }?.let { list ->
+            nodes += BrowseNode.heading("Top creators")
+            list.forEach { c -> nodes += BrowseNode.gallery(c.display, c.source, c.meta, c.image, follow = c) }
+        }
+        related.await().takeIf { it.isNotEmpty() }?.let { list ->
+            nodes += BrowseNode.heading("Related niches")
+            list.forEach { nodes += nicheTile(it) }
+        }
+        BrowseLevel(nodes)
     }
 
     override suspend fun featuredGroups() = api.trendingNiches()

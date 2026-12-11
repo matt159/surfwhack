@@ -128,10 +128,26 @@ class RedgifsApi(private val http: OkHttpClient) {
     suspend fun searchNiches(query: String, page: Int): Page<Followable> =
         parseNiches(getObject("/v2/search/niches?query=${enc(query)}&page=$page"))
 
-    suspend fun searchCreators(query: String, page: Int): Page<Followable> {
-        val json = getObject("/v2/search/creators?query=${enc(query)}&page=$page")
+    /** A niche's name, cover picture and description. */
+    class NicheInfo(val id: String, val name: String, val cover: String, val description: String)
+
+    suspend fun nicheInfo(id: String): NicheInfo {
+        val n = getObject("/v2/niches/${enc(id)}").optJSONObject("niche") ?: JSONObject()
+        return NicheInfo(id, n.optString("name", nicheName(id)), n.optString("cover").takeIf { it != "null" }.orEmpty(),
+            n.optString("description").takeIf { it != "null" }.orEmpty())
+    }
+
+    /** The niche's most popular creators. */
+    suspend fun nicheTopCreators(id: String): List<Followable> = parseCreators(getObject("/v2/niches/${enc(id)}/top-creators"), "creators").items
+
+    suspend fun relatedNiches(id: String): List<Followable> = parseNiches(getObject("/v2/niches/${enc(id)}/related")).items
+
+    suspend fun searchCreators(query: String, page: Int): Page<Followable> =
+        parseCreators(getObject("/v2/search/creators?query=${enc(query)}&page=$page"), "items")
+
+    private suspend fun parseCreators(json: JSONObject, key: String): Page<Followable> {
         return withContext(Dispatchers.Default) {
-            val arr = json.optJSONArray("items") ?: JSONArray()
+            val arr = json.optJSONArray(key) ?: JSONArray()
             val out = ArrayList<Followable>()
             for (i in 0 until arr.length()) {
                 val u = arr.optJSONObject(i) ?: continue
@@ -144,7 +160,7 @@ class RedgifsApi(private val http: OkHttpClient) {
                     append("${compact(gifs.toLong())} posts  ·  ${compact(u.optLong("followers"))} followers")
                     if (u.optBoolean("verified")) append("  ·  ✔")
                 }
-                out.add(Followable(Followable.Type.CREATOR, username, username, meta))
+                out.add(Followable(Followable.Type.CREATOR, username, username, meta, image = u.optString("profileImageUrl").takeIf { it != "null" }.orEmpty()))
             }
             Page(out, pageAfter(json, out.size))
         }
@@ -158,7 +174,7 @@ class RedgifsApi(private val http: OkHttpClient) {
             val id = n.optString("id")
             if (id.isEmpty()) continue
             val meta = "${compact(n.optLong("gifs"))} posts  ·  ${compact(n.optLong("subscribers"))} subscribers"
-            out.add(Followable(Followable.Type.NICHE, id, n.optString("name", id), meta))
+            out.add(Followable(Followable.Type.NICHE, id, n.optString("name", id), meta, image = n.optString("thumbnail").takeIf { it != "null" }.orEmpty()))
         }
         Page(out, pageAfter(json, out.size))
     }
