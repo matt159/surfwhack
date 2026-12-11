@@ -1,11 +1,20 @@
 package com.surfwhack.tv.data
 
+import android.util.Log
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -21,44 +30,139 @@ class Page<T>(val items: List<T>, val nextPage: Int?)
  * no account. The token is tied to our IP address and user agent, so it's re-requested
  * whenever Redgifs says it no longer matches (e.g. the VPN changed server).
  */
-class RedgifsApi(private val http: OkHttpClient) {
+class RedgifsApi(private val http: OkHttpClient, private val baseUrl: String = BASE, private val minGapMs: Long = MIN_GAP_MS) {
     private val lock = Mutex()
     private var token: String? = null
     private var tokenTime = 0L
 
+    // ---- staying under Redgifs' rate limit ----------------------------------------------------
+    // Requests are spaced out ([minGapMs] apart, at most [MAX_CONCURRENT] at once), identical
+    // requests made at the same time share one answer, recent answers are reused for a couple
+    // of minutes, and when Redgifs says "too many requests" (429) every request waits (as long
+    // as it asks, or 5 s, 10 s, 20 s...) and tries again instead of failing straight away.
+
+    private val permits = Semaphore(MAX_CONCURRENT)
+    private val paceLock = Mutex()
+    private var lastStart = 0L
+    @Volatile private var coolUntil = 0L
+    private val shared = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val inFlight = HashMap<String, Deferred<String>>()
+    private val cache = object : LinkedHashMap<String, Pair<Long, String>>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, String>>?) = size > CACHE_SIZE
+    }
+
     private suspend fun token(force: Boolean): String = lock.withLock {
         val now = System.currentTimeMillis()
         token?.takeIf { !force && now - tokenTime < 12 * 60 * 60 * 1000L }?.let { return@withLock it }
-        val json = withContext(Dispatchers.IO) {
-            http.newCall(Request.Builder().url("$BASE/v2/auth/temporary").build()).execute().use { r ->
-                if (!r.isSuccessful) throw ApiException("Couldn't connect to Redgifs (${r.code}).")
-                JSONObject(r.body!!.string())
-            }
-        }
-        json.getString("token").also { token = it; tokenTime = now }
-    }
-
-    private suspend fun get(pathAndQuery: String): String {
-        for (attempt in 0..1) {
-            val tok = token(force = attempt > 0)
-            val result: String? = withContext(Dispatchers.IO) {
-                val req = Request.Builder().url(BASE + pathAndQuery).header("Authorization", "Bearer $tok").build()
-                http.newCall(req).execute().use { r ->
+        var backoff = FIRST_BACKOFF_MS
+        repeat(MAX_TRIES) { attempt ->
+            waitForCooldown()
+            val result: Any = withContext(Dispatchers.IO) {
+                http.newCall(Request.Builder().url("$baseUrl/v2/auth/temporary").build()).execute().use { r ->
                     when {
-                        r.code == 401 && attempt == 0 -> null // token expired / IP changed: get a new one
-                        r.code == 429 -> throw ApiException("Redgifs rate limit hit — wait a minute.")
-                        r.code == 404 -> throw ApiException("Not found.")
-                        r.code == 403 || r.code == 451 -> throw ApiException(
-                            "Redgifs refused access (${r.code}). It may be blocked where your VPN server is — try a different US state."
-                        )
-                        !r.isSuccessful -> throw ApiException("Redgifs error ${r.code}")
-                        else -> r.body!!.string()
+                        r.code == 429 -> rateLimited(r, backoff)
+                        !r.isSuccessful -> throw ApiException("Couldn't connect to Redgifs (${r.code}).")
+                        else -> JSONObject(r.body!!.string())
                     }
                 }
             }
-            if (result != null) return result
+            if (result is JSONObject) return@withLock result.getString("token").also { token = it; tokenTime = System.currentTimeMillis() }
+            if (attempt < MAX_TRIES - 1) backoff *= 2
         }
-        throw ApiException("Redgifs login failed.")
+        throw rateLimitError()
+    }
+
+    private suspend fun waitForCooldown() {
+        while (true) {
+            val wait = coolUntil - System.currentTimeMillis()
+            if (wait <= 0) return
+            delay(wait)
+        }
+    }
+
+    /** Spaces request starts at least [minGapMs] apart. */
+    private suspend fun pace() = paceLock.withLock {
+        val wait = minGapMs - (System.currentTimeMillis() - lastStart)
+        if (wait > 0) delay(wait)
+        lastStart = System.currentTimeMillis()
+    }
+
+    /** A 429: everyone waits until Redgifs is ready again. Returns a marker for the caller to retry. */
+    private fun rateLimited(r: Response, fallbackMs: Long): Any {
+        val retryAfter = r.header("Retry-After")?.trim()?.toLongOrNull()?.times(1000)
+        val reset = resetIn(r)
+        val wait = (retryAfter ?: reset ?: fallbackMs).coerceIn(1_000, MAX_WAIT_MS)
+        coolUntil = maxOf(coolUntil, System.currentTimeMillis() + wait)
+        Log.w(JsonClient.TAG, "Redgifs rate limit: waiting ${wait / 1000}s")
+        return RATE_LIMITED
+    }
+
+    /** From X-RateLimit-Reset (seconds from now, or a unix time), if sent. */
+    private fun resetIn(r: Response): Long? {
+        val v = (r.header("X-RateLimit-Reset") ?: r.header("RateLimit-Reset"))?.trim()?.toLongOrNull() ?: return null
+        val now = System.currentTimeMillis()
+        return if (v > 1_000_000_000L) (v * 1000 - now).takeIf { it > 0 } else v * 1000
+    }
+
+    /** If Redgifs says we're about to run out, slow down before it refuses. */
+    private fun noteRemaining(r: Response) {
+        val remaining = (r.header("X-RateLimit-Remaining") ?: r.header("RateLimit-Remaining"))?.trim()?.toLongOrNull() ?: return
+        if (remaining <= 1) resetIn(r)?.let { coolUntil = maxOf(coolUntil, System.currentTimeMillis() + it.coerceAtMost(MAX_WAIT_MS)) }
+    }
+
+    private fun rateLimitError() = ApiException("Redgifs is limiting requests right now. Wait a minute, then press OK to try again.", 429)
+
+    private suspend fun get(pathAndQuery: String): String {
+        synchronized(cache) { cache[pathAndQuery]?.takeIf { System.currentTimeMillis() - it.first < CACHE_MS }?.let { return it.second } }
+        val job = synchronized(inFlight) {
+            inFlight[pathAndQuery] ?: shared.async { fetch(pathAndQuery) }.also { d ->
+                inFlight[pathAndQuery] = d
+                d.invokeOnCompletion { synchronized(inFlight) { if (inFlight[pathAndQuery] === d) inFlight.remove(pathAndQuery) } }
+            }
+        }
+        return job.await()
+    }
+
+    private suspend fun fetch(pathAndQuery: String): String {
+        var backoff = FIRST_BACKOFF_MS
+        var newToken = false
+        var forceToken = false
+        var tries = 0
+        while (true) {
+            waitForCooldown()
+            val tok = token(force = forceToken)
+            forceToken = false
+            val result: Any = permits.withPermit {
+                pace()
+                withContext(Dispatchers.IO) {
+                    val req = Request.Builder().url(baseUrl + pathAndQuery).header("Authorization", "Bearer $tok").build()
+                    http.newCall(req).execute().use { r ->
+                        when {
+                            r.code == 401 && !newToken -> UNAUTHORIZED // token expired / IP changed: get a new one
+                            r.code == 401 -> throw ApiException("Redgifs login failed.")
+                            r.code == 429 -> rateLimited(r, backoff)
+                            r.code == 404 -> throw ApiException("Not found.")
+                            r.code == 403 || r.code == 451 -> throw ApiException(
+                                "Redgifs refused access (${r.code}). It may be blocked where your VPN server is — try a different US state."
+                            )
+                            !r.isSuccessful -> throw ApiException("Redgifs error ${r.code}")
+                            else -> { noteRemaining(r); r.body!!.string() }
+                        }
+                    }
+                }
+            }
+            when (result) {
+                is String -> {
+                    synchronized(cache) { cache[pathAndQuery] = System.currentTimeMillis() to result }
+                    return result
+                }
+                UNAUTHORIZED -> { newToken = true; forceToken = true }
+                else -> {
+                    if (++tries >= MAX_TRIES) throw rateLimitError()
+                    backoff *= 2
+                }
+            }
+        }
     }
 
     private suspend fun getObject(pathAndQuery: String) = get(pathAndQuery).let { JSONObject(it) }
@@ -189,7 +293,19 @@ class RedgifsApi(private val http: OkHttpClient) {
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
     companion object {
-        private const val BASE = "https://api.redgifs.com"
+        const val BASE = "https://api.redgifs.com"
+        /** Request starts at least this far apart. */
+        const val MIN_GAP_MS = 250L
+        private const val MAX_CONCURRENT = 3
+        /** Answers reused for this long (same feed page, niche info...). */
+        private const val CACHE_MS = 2 * 60_000L
+        private const val CACHE_SIZE = 150
+        /** Attempts when rate-limited, waiting 5 s, 10 s, 20 s (or as Redgifs asks) in between. */
+        private const val MAX_TRIES = 4
+        private const val FIRST_BACKOFF_MS = 5_000L
+        private const val MAX_WAIT_MS = 60_000L
+        private val RATE_LIMITED = Any()
+        private val UNAUTHORIZED = Any()
     }
 }
 

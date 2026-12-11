@@ -64,13 +64,18 @@ class PasscodeFragment : Fragment(), KeyHandler {
 
     private fun buildKeys() {
         val labels = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "⌫", "0", "✓")
-        val size = (resources.displayMetrics.density * 96).toInt()
-        val margin = (resources.displayMetrics.density * 8).toInt()
+        val dm = resources.displayMetrics
+        val margin = (dm.density * 6).toInt()
+        // Four rows must fit the screen's height inside the overscan-safe area (90%), with room
+        // for the focus highlight: at most 88dp a key, smaller on short screens.
+        val usable = (minOf(dm.heightPixels, dm.widthPixels) * 0.9f).toInt() - (dm.density * 16).toInt()
+        val size = minOf((dm.density * 88).toInt(), usable / 4 - 2 * margin)
         for (label in labels) {
             val key = TextView(requireContext(), null, 0, R.style.TvButton).apply {
                 text = label
                 gravity = Gravity.CENTER
-                textSize = 30f
+                textSize = 28f
+                setPadding(0, 0, 0, 0)
                 isFocusable = true
                 isClickable = true
                 layoutParams = GridLayout.LayoutParams().apply {
