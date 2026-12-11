@@ -1,48 +1,52 @@
 {
   "schema": 1,
-  "id": "BUNKRSEARCH",
-  "name": "Bunkr Search",
-  "prefix": "bs:",
+  "id": "BUNKRSEARCH_HTML",
+  "name": "Bunkr Search (HTML)",
+  "prefix": "bsh:",
   "version": 1,
-  "description": "Search Bunkr albums via bunkrsearch.com. Shows album covers (thumbnails) and titles. Actual video/image files are hosted on Bunkr, not here. The site's robots.txt disallows /api/, so 'robots' is set to false to make the extension work.",
-  "type": "json",
+  "description": "Scrapes the public HTML pages of bunkrsearch.com. Explore shows the newest albums from /albums; Search queries /search?q={query}. Each result is an album card with its cover thumbnail and title. Only the first page of results is available because pagination is done by JavaScript. The actual video/image files are hosted on Bunkr, not here.",
+  "type": "html",
   "baseUrl": "https://bunkrsearch.com",
-  "minIntervalMs": 1000,
+  "minIntervalMs": 2000,
   "locked": true,
   "followCreators": false,
   "robots": false,
   "headers": {
-    "Accept": "application/json"
+    "Accept": "text/html"
   },
   "feeds": {
     "explore": {
-      "url": "/api/search?q=test&offset={cursor}",
-      "paging": {
-        "type": "cursor",
-        "next": "meta.nextOffset"
-      },
-      "items": "data",
+      "url": "/albums",
+      "paging": { "type": "none" },
+      "items": "article[data-card]",
       "fields": {
-        "id": "slug",
-        "title": "title",
-        "image": "https://cdn.bunkrsearch.com{previews.0.thumbPath}",
-        "thumb": "https://cdn.bunkrsearch.com{previews.0.thumbPath}",
-        "meta": "{views} views, {fileCount} files"
+        "id": "@data-slug",
+        "title": "span.truncate",
+        "image": {
+          "value": "button[data-like]@data-like",
+          "regex": "previewThumbUrls\":\\[\"(.*?)\""
+        },
+        "thumb": {
+          "value": "button[data-like]@data-like",
+          "regex": "previewThumbUrls\":\\[\"(.*?)\""
+        }
       }
     },
     "search": {
-      "url": "/api/search?q={query}&offset={cursor}",
-      "paging": {
-        "type": "cursor",
-        "next": "meta.nextOffset"
-      },
-      "items": "data",
+      "url": "/search?q={query}",
+      "paging": { "type": "none" },
+      "items": "article[data-card]",
       "fields": {
-        "id": "slug",
-        "title": "title",
-        "image": "https://cdn.bunkrsearch.com{previews.0.thumbPath}",
-        "thumb": "https://cdn.bunkrsearch.com{previews.0.thumbPath}",
-        "meta": "{views} views, {fileCount} files"
+        "id": "@data-slug",
+        "title": "span.truncate",
+        "image": {
+          "value": "button[data-like]@data-like",
+          "regex": "previewThumbUrls\":\\[\"(.*?)\""
+        },
+        "thumb": {
+          "value": "button[data-like]@data-like",
+          "regex": "previewThumbUrls\":\\[\"(.*?)\""
+        }
       }
     }
   }
