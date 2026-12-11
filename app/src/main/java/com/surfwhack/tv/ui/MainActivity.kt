@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
+import com.surfwhack.tv.data.ProviderId
 import com.surfwhack.tv.data.Updater
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -71,6 +72,7 @@ class MainActivity : FragmentActivity() {
         toastView = findViewById(R.id.toast)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (savedInstanceState == null) {
+            app.providerLock.endSession()
             showHome()
             resumeLastSession()
         }
@@ -81,6 +83,7 @@ class MainActivity : FragmentActivity() {
         val prefs = app.prefs
         if (!prefs.resume) return
         val last = app.history.last ?: return
+        if (!app.providerLock.canSee(last.provider)) return
         val source = prefs.lastSourceId?.let { FeedSource.fromId(it) } ?: FeedSource.Explore
         if (source == FeedSource.Explore) {
             // Only bring the clip back if it's from the source Explore currently shows.
@@ -94,10 +97,18 @@ class MainActivity : FragmentActivity() {
     override fun onStart() {
         // Create the player before fragments start so they can attach to it straight away.
         if (lockOnStart && app.prefs.hasPasscode) locked = true
+        // New session: other sources need the PIN again.
+        val relock = lockOnStart && app.providerLock.endSession()
         lockOnStart = false
         // No player while locked, so nothing plays behind the passcode screen.
         if (!locked) ensurePlayer()
         super.onStart()
+        if (relock) {
+            // Drop anything from the locked source that's loaded or on screen.
+            app.feeds.resetAll()
+            closeMenu()
+            showHome()
+        }
         if (locked) showLock() else maybeCheckForUpdate()
         lastInteraction = android.os.SystemClock.elapsedRealtime()
         handler.post(idleCheck)
@@ -208,6 +219,21 @@ class MainActivity : FragmentActivity() {
         val top = fm.findFragmentById(R.id.overlay) ?: fm.findFragmentById(R.id.content)
         (top as? KeyHandler)?.restoreFocus()
         maybeCheckForUpdate()
+    }
+
+    /** Menu → Source. Anything but Redgifs needs the source PIN, once per session (up to 30 min). */
+    fun switchProvider(target: ProviderId) {
+        if (target != ProviderId.REDGIFS && !app.providerLock.isUnlocked) {
+            fm.beginTransaction().replace(R.id.lock, PasscodeFragment.forProvider(target)).commitNow()
+            return
+        }
+        app.prefs.provider = target
+        app.feeds.reset(FeedSource.Explore)
+        // Favourites/History show or hide the other source's clips.
+        app.feeds.reset(FeedSource.Favourites)
+        app.feeds.reset(FeedSource.History)
+        toast("Source: ${target.label}")
+        (fm.findFragmentById(R.id.overlay) as? MenuFragment)?.refresh()
     }
 
     /** Settings: set, change or remove the passcode. */

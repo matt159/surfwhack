@@ -12,6 +12,8 @@ import android.widget.TextView
 import androidx.core.os.bundleOf
 import androidx.fragment.app.Fragment
 import com.surfwhack.tv.R
+import com.surfwhack.tv.data.ProviderId
+import com.surfwhack.tv.data.ProviderLock
 
 /**
  * Number pad for the passcode. Works with the remote's d-pad (on-screen keys) and with
@@ -21,7 +23,8 @@ import com.surfwhack.tv.R
  */
 class PasscodeFragment : Fragment(), KeyHandler {
 
-    enum class Mode { UNLOCK, SET, CHANGE, REMOVE }
+    /** PROVIDER: the fixed PIN for switching to a source other than Redgifs. */
+    enum class Mode { UNLOCK, SET, CHANGE, REMOVE, PROVIDER }
 
     private enum class Step { VERIFY, ENTER_NEW, CONFIRM_NEW }
 
@@ -82,7 +85,8 @@ class PasscodeFragment : Fragment(), KeyHandler {
         }
         render(keepMessage = true)
         // When checking an existing passcode we know its length, so don't make them press ✓.
-        if (step == Step.VERIFY && entered.length == prefs.passcodeLength) submit()
+        val verifyLength = if (mode == Mode.PROVIDER) ProviderLock.PIN.length else prefs.passcodeLength
+        if (step == Step.VERIFY && entered.length == verifyLength) submit()
     }
 
     private fun submit() {
@@ -90,7 +94,8 @@ class PasscodeFragment : Fragment(), KeyHandler {
             Step.VERIFY -> {
                 val wait = lockoutRemainingSec()
                 if (wait > 0) { fail("Too many attempts. Try again in ${wait}s."); return }
-                if (prefs.checkPasscode(entered.toString())) {
+                val ok = if (mode == Mode.PROVIDER) main.app.providerLock.check(entered.toString()) else prefs.checkPasscode(entered.toString())
+                if (ok) {
                     failures = 0
                     when (mode) {
                         Mode.UNLOCK -> main.unlock()
@@ -100,12 +105,18 @@ class PasscodeFragment : Fragment(), KeyHandler {
                             main.closePasscode()
                         }
                         Mode.CHANGE -> { step = Step.ENTER_NEW; entered.clear(); render() }
+                        Mode.PROVIDER -> {
+                            main.app.providerLock.unlock()
+                            val target = ProviderId.valueOf(requireArguments().getString(ARG_TARGET)!!)
+                            main.closePasscode()
+                            main.switchProvider(target)
+                        }
                         Mode.SET -> Unit
                     }
                 } else {
                     failures++
                     if (failures >= MAX_FAILURES) lockoutUntil = SystemClock.elapsedRealtime() + LOCKOUT_MS
-                    fail(if (failures >= MAX_FAILURES) "Too many attempts. Try again in ${LOCKOUT_MS / 1000}s." else "Wrong passcode")
+                    fail(if (failures >= MAX_FAILURES) "Too many attempts. Try again in ${LOCKOUT_MS / 1000}s." else if (mode == Mode.PROVIDER) "Wrong PIN" else "Wrong passcode")
                 }
             }
             Step.ENTER_NEW -> {
@@ -143,7 +154,11 @@ class PasscodeFragment : Fragment(), KeyHandler {
 
     private fun render(keepMessage: Boolean = false) {
         title.text = when (step) {
-            Step.VERIFY -> if (mode == Mode.UNLOCK) "🔒 Enter passcode" else "Enter current passcode"
+            Step.VERIFY -> when (mode) {
+                Mode.UNLOCK -> "🔒 Enter passcode"
+                Mode.PROVIDER -> "🌐 Enter the source PIN"
+                else -> "Enter current passcode"
+            }
             Step.ENTER_NEW -> "Choose a new passcode"
             Step.CONFIRM_NEW -> "Enter it again to confirm"
         }
@@ -182,6 +197,7 @@ class PasscodeFragment : Fragment(), KeyHandler {
 
     companion object {
         private const val ARG_MODE = "mode"
+        private const val ARG_TARGET = "target"
         const val MIN_LEN = 4
         const val MAX_LEN = 8
         private const val MAX_FAILURES = 5
@@ -198,5 +214,10 @@ class PasscodeFragment : Fragment(), KeyHandler {
         }
 
         fun create(mode: Mode) = PasscodeFragment().apply { arguments = bundleOf(ARG_MODE to mode.name) }
+
+        /** Ask for the source PIN, then switch to [target]. */
+        fun forProvider(target: ProviderId) = PasscodeFragment().apply {
+            arguments = bundleOf(ARG_MODE to Mode.PROVIDER.name, ARG_TARGET to target.name)
+        }
     }
 }

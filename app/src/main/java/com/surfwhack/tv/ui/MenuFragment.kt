@@ -39,9 +39,7 @@ class MenuFragment : Fragment(), KeyHandler {
 
         addSection("Browse")
         add({ "🌐  Source: ${prefs.provider.label}" }) {
-            prefs.provider = ProviderId.entries[(prefs.provider.ordinal + 1) % ProviderId.entries.size]
-            main.app.feeds.reset(FeedSource.Explore)
-            main.toast("Source: ${prefs.provider.label}")
+            main.switchProvider(ProviderId.entries[(prefs.provider.ordinal + 1) % ProviderId.entries.size])
         }
         add({ "🏠  Explore" }) { main.closeMenu(); main.showHome() }
         add({ if (prefs.provider == ProviderId.FOURCHAN) "📋  Boards" else "#  Niches & creators" }) { main.openBrowse() }

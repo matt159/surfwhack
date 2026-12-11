@@ -18,6 +18,7 @@ import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import com.surfwhack.tv.data.FeedStore
 import com.surfwhack.tv.data.FourChanApi
+import com.surfwhack.tv.data.ProviderLock
 import com.surfwhack.tv.data.Providers
 import com.surfwhack.tv.data.Updater
 import com.surfwhack.tv.data.History
@@ -38,6 +39,7 @@ class App : Application(), ImageLoaderFactory {
     lateinit var redgifs: RedgifsApi; private set
     lateinit var feeds: FeedStore; private set
     lateinit var providers: Providers; private set
+    lateinit var providerLock: ProviderLock; private set
     lateinit var history: History; private set
 
     /** Recently played video, kept on disk so ▲ / rewatching doesn't download again. */
@@ -75,7 +77,8 @@ class App : Application(), ImageLoaderFactory {
         redgifs = RedgifsApi(http)
         history = History(filesDir, appScope)
         providers = Providers(redgifs, FourChanApi(http))
-        feeds = FeedStore(providers, prefs, history, appScope)
+        providerLock = ProviderLock(prefs)
+        feeds = FeedStore(providers, providerLock, prefs, history, appScope)
     }
 
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)

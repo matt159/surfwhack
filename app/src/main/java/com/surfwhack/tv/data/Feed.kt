@@ -18,6 +18,7 @@ import kotlinx.coroutines.launch
 class Feed(
     val source: FeedSource,
     private val providers: Providers,
+    private val lock: ProviderLock,
     private val prefs: Prefs,
     private val history: History,
     private val scope: CoroutineScope,
@@ -146,7 +147,8 @@ class Feed(
         }
         if (!typeOk) return false
         // Your own lists are shown as they are; browsing feeds respect "not interested".
-        if (source.isLocal) return true
+        // Clips from PIN-locked sources stay out of view until unlocked.
+        if (source.isLocal) return lock.canSee(m.provider)
         if (prefs.isBlocked(m)) return false
         // The pinned resume clip is allowed back even though it was seen.
         if (source == FeedSource.Explore && prefs.hideSeen && history.isSeen(m.id) && m.key != pinnedKey) return false
@@ -211,6 +213,7 @@ class Feed(
 /** Holds feeds by source id. Niche/creator/search feeds are kept in a small LRU. */
 class FeedStore(
     private val providers: Providers,
+    private val lock: ProviderLock,
     private val prefs: Prefs,
     private val history: History,
     private val scope: CoroutineScope,
@@ -221,7 +224,7 @@ class FeedStore(
     }
 
     fun get(source: FeedSource): Feed = feeds.getOrPut(source.id) {
-        Feed(source, providers, prefs, history, scope).also { it.loadMore() }
+        Feed(source, providers, lock, prefs, history, scope).also { it.loadMore() }
     }
 
     /** Settings changed (filter, sort, following-only...): start every feed over. */
