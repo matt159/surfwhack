@@ -117,7 +117,18 @@ data class MediaItem(
     val creatorName: String = "",
     /** 4chan: how many posts in the thread reply to this one (not saved; it changes). */
     val replies: Int = 0,
+    /** Headers the media host needs (e.g. Referer), sent with this item's URLs. */
+    val headers: Map<String, String> = emptyMap(),
+    /** Extensions: the page that gives this item's media URL, read when it's played (see Provider.resolve). */
+    val detailUrl: String = "",
 ) {
+    init {
+        if (headers.isNotEmpty()) MediaHeaders.register(listOf(hdUrl, sdUrl, thumb, poster), headers)
+    }
+
+    /** Needs [Provider.resolve] before it can be played. */
+    val needsResolve get() = detailUrl.isNotEmpty()
+
     val key get() = id
     val creatorDisplay get() = creatorName.ifEmpty { "@$creator" }
     /** The feed for "more from this creator / thread". */
@@ -138,6 +149,8 @@ data class MediaItem(
         put("hd", hdUrl); put("sd", sdUrl); put("thumb", thumb); put("poster", poster)
         put("w", width); put("h", height); put("audio", hasAudio); put("dur", durationSec.toDouble())
         put("provider", provider.name); if (creatorName.isNotEmpty()) put("creatorName", creatorName)
+        if (headers.isNotEmpty()) put("headers", JSONObject(headers as Map<*, *>))
+        if (detailUrl.isNotEmpty()) put("detail", detailUrl)
     }
 
     companion object {
@@ -158,6 +171,8 @@ data class MediaItem(
             durationSec = o.optDouble("dur", 0.0).toFloat(),
             provider = runCatching { ProviderId.valueOf(o.getString("provider")) }.getOrDefault(ProviderId.REDGIFS),
             creatorName = o.optString("creatorName"),
+            headers = o.optJSONObject("headers")?.let { h -> h.keys().asSequence().associateWith { h.optString(it) } }.orEmpty(),
+            detailUrl = o.optString("detail"),
         )
 
         /** Parses one entry of a Redgifs `gifs` array. */

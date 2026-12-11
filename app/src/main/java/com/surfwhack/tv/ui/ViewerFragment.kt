@@ -14,6 +14,10 @@ import android.widget.TextView
 import androidx.annotation.OptIn
 import androidx.core.os.bundleOf
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import androidx.media3.common.MediaItem as ExoItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
@@ -344,7 +348,12 @@ class ViewerFragment : Fragment(), KeyHandler, Feed.Listener {
         image.scaleType = if (fill) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER
     }
 
+    /** Fetching a detail page for the item on screen. */
+    private var resolveJob: Job? = null
+
     private fun stopMedia() {
+        resolveJob?.cancel()
+        resolveJob = null
         imageRequest?.dispose()
         player?.let { it.stop(); it.clearMediaItems() }
         playerView.visibility = View.GONE
@@ -362,8 +371,36 @@ class ViewerFragment : Fragment(), KeyHandler, Feed.Listener {
         }
     }
 
-    private fun loadMedia(item: MediaItem) {
+    private fun loadMedia(listed: MediaItem) {
         if (view == null) return
+        var item = listed
+        if (item.needsResolve) {
+            // An extension item whose media URL is on its own page: fetch that first.
+            val provider = app.providers[item.provider]
+            val ready = provider.resolvedNow(item)
+            if (ready == null) {
+                stopMedia()
+                showThumb(item)
+                spinner.visibility = View.VISIBLE
+                resolveJob = viewLifecycleOwner.lifecycleScope.launch {
+                    val result = try {
+                        provider.resolve(item)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        if (current()?.key == item.key) {
+                            spinner.visibility = View.GONE
+                            showMessage("${e.message ?: "Couldn't open this"}\n▼ for next")
+                        }
+                        return@launch
+                    }
+                    resolveJob = null
+                    if (current()?.key == item.key) loadMedia(result)
+                }
+                return
+            }
+            item = ready
+        }
         stopMedia()
         applyScaling()
         app.preloader.cancel() // don't compete with the clip we're about to play
@@ -400,8 +437,15 @@ class ViewerFragment : Fragment(), KeyHandler, Feed.Listener {
         if (preloadedFor == key) return
         preloadedFor = key
         val hd = app.prefs.preferHd
-        val urls = feed.items.drop(feed.position + 1).asSequence()
-            .filter { it.kind == MediaKind.VIDEO }
+        val upcoming = feed.items.drop(feed.position + 1)
+        // Detail pages for the next item, so it's ready when ▼ is pressed.
+        upcoming.firstOrNull()?.takeIf { it.needsResolve }?.let { next ->
+            val provider = app.providers[next.provider]
+            if (provider.resolvedNow(next) == null) app.appScope.launch { runCatching { provider.resolve(next) } }
+        }
+        val urls = upcoming.asSequence()
+            .map { if (it.needsResolve) app.providers[it.provider].resolvedNow(it) ?: it else it }
+            .filter { it.kind == MediaKind.VIDEO && !it.needsResolve }
             .take(2)
             .map { if (hd) it.hdUrl else it.sdUrl }
             .toList()
@@ -466,7 +510,7 @@ class ViewerFragment : Fragment(), KeyHandler, Feed.Listener {
         val loader = ctx.imageLoader
         for (i in index + 1..index + 3) {
             val it = feed.items.getOrNull(i) ?: break
-            val full = if (app.prefs.preferHd) it.hdUrl else it.sdUrl
+            val full = (if (app.prefs.preferHd) it.hdUrl else it.sdUrl).takeUnless { _ -> it.needsResolve }.orEmpty()
             val url = if (it.kind == MediaKind.IMAGE && i <= index + 2) full else it.thumb
             if (url.isEmpty()) continue
             val req = ImageRequest.Builder(ctx).data(url).apply {

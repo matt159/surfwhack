@@ -7,44 +7,91 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import okhttp3.FormBody
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import java.io.File
-import java.net.URLEncoder
 
 /*
  * Extensions: sources described by a JSON file (see extensions/README.md in the repo) rather
  * than Kotlin code. Menu → Extensions lists the files in the repo's extensions/ folder; an
- * installed one is saved on the device and runs as an [ExtensionProvider] — an
- * [ExternalProvider] whose requests and field mappings come from the file, through
- * [JsonClient] (JSON APIs) or [HtmlClient] (web pages). Both obey robots.txt.
+ * installed one is saved on the device and runs as an [ExtensionProvider]: an
+ * [ExternalProvider] whose requests, field mappings, paging, detail pages and Browse come
+ * from the file, run by the engine in ExtensionEngine.kt.
  */
 
 class ExtensionException(message: String) : Exception(message)
 
 /** A parsed, checked extension file. */
 class ExtensionSpec private constructor(val raw: JSONObject) {
+    /** The default way responses are read (each response is also sniffed: JSON or HTML). */
     enum class Type { JSON, HTML }
 
-    /** One field of a result: an expression (JSON path / CSS selector), template or "=literal", plus an optional regex. */
-    class Field(val expr: String, val regex: Regex?)
+    /** One way to read a field: an expression, template or "=literal", then an optional regex. */
+    class Alt(val expr: String, val regex: Regex?)
+
+    /** A field: alternatives tried in order (the first with a value wins), and headers its media URL needs. */
+    class Field(val alts: List<Alt>, val headers: Map<String, String> = emptyMap()) {
+        constructor(expr: String, regex: Regex?) : this(listOf(Alt(expr, regex)))
+    }
 
     sealed class Paging {
         /** {page} = start, start + 1, ... until a page has no items (or [maxPages]). */
         class Pages(val start: Int, val maxPages: Int) : Paging()
-        /** JSON: {cursor} = the value at [next] in the last response ("" at first). */
+        /** {offset} = start, start + step, ... until a page has no items (or [maxPages]). */
+        class Offset(val start: Int, val step: Int, val maxPages: Int) : Paging()
+        /** {cursor} = "" at first, then the value [next] reads from the last response. */
         class Cursor(val next: String) : Paging()
-        /** The next page's URL: JSON path [next], or for HTML a link ([next] = CSS selector, or auto-detected). */
+        /** The next page's URL, read by [next]; for HTML without [next], found automatically. */
         class NextUrl(val next: String?) : Paging()
         object None : Paging()
     }
 
-    class Request(val url: String, val paging: Paging, val items: String, val fields: Map<String, Field>)
+    /** One HTTP call. */
+    class Call(
+        val url: String,
+        val method: String,
+        /** A template string, or a JSON object/array whose string values are templates. */
+        val body: Any?,
+        /** "json", "form" or "raw". */
+        val bodyType: String,
+        val headers: Map<String, String>,
+        /** Load it in a browser view (JavaScript runs) instead of a plain request. */
+        val render: RenderSpec?,
+    )
+
+    /** A request made first, whose [extract]ed values become {variables} for what follows. */
+    class Step(val call: Call, val extract: Map<String, Field>)
+
+    class Request(
+        val call: Call,
+        val steps: List<Step>,
+        val paging: Paging,
+        /** Where the results are: one or more expressions, joined. Empty = the whole response (detail). */
+        val items: List<String>,
+        /** Each result expands into several media (an album or carousel in one post). */
+        val each: String?,
+        val fields: Map<String, Field>,
+        /** Headers for this request's media URLs (templates). */
+        val mediaHeaders: Map<String, String>,
+        val format: Type?,
+    ) {
+        val url get() = call.url
+    }
+
+    /** Per-item detail page, read lazily when an item is played. */
+    class Detail(val urlTemplate: String, val always: Boolean, val request: Request)
 
     val id: String = raw.str("id") ?: fail("\"id\" is missing")
     val name: String = raw.str("name") ?: fail("\"name\" is missing")
@@ -57,37 +104,45 @@ class ExtensionSpec private constructor(val raw: JSONObject) {
         else -> fail("\"type\" must be \"json\" or \"html\"")
     }
     val baseUrl: String = raw.str("baseUrl") ?: fail("\"baseUrl\" is missing")
-    /** Old files listed extra hosts; requests may now go to any web host (each one's robots.txt is obeyed). */
+    /** Old files listed extra hosts; requests may now go to any web host. */
     val hosts: Set<String> = raw.optJSONArray("hosts").strings().toSet()
     val minIntervalMs: Long = raw.optLong("minIntervalMs", 1_000).coerceAtLeast(250)
     val locked: Boolean = raw.optBoolean("locked", true)
     /** false: the site's robots.txt is ignored (it's meant for search-engine crawlers; e.g. your own site). */
     val obeyRobots: Boolean = raw.optBoolean("robots", true)
     val followCreators: Boolean = raw.optBoolean("followCreators", true)
-    val headers: Map<String, String> = raw.optJSONObject("headers")?.let { h -> h.keys().asSequence().associateWith { h.optString(it) } }.orEmpty()
+    val headers: Map<String, String> = raw.optJSONObject("headers").strMap()
+    /** Headers every media URL of this extension needs (e.g. {"Referer": "https://site/"}). */
+    val mediaHeaders: Map<String, String> = raw.optJSONObject("mediaHeaders").strMap()
     val groupNoun: String = raw.optString("groupNoun", "category")
     val creatorNoun: String = raw.optString("creatorNoun", "creator")
     val groupLabel: String = raw.optString("groupLabel", "{name}")
     val creatorLabel: String = raw.optString("creatorLabel", "{id}")
     /** {sort} values by sort mode (HOT, NEW, TOP_WEEK, TOP_MONTH, TOP_ALL) and "default". */
-    val sort: Map<String, String> = raw.optJSONObject("sort")?.let { s -> s.keys().asSequence().associateWith { s.optString(it) } }.orEmpty()
+    val sort: Map<String, String> = raw.optJSONObject("sort").strMap()
+    /** Uses page rendering somewhere (slower). */
+    val renders: Boolean get() = raw.toString().contains("\"render\"")
+
+    val detail: Detail? = raw.optJSONObject("detail")?.let { d ->
+        Detail(d.optString("url", "{\$url}"), d.optBoolean("always", false), request(d, "detail", Kind.DETAIL)!!)
+    }
 
     private val feeds = raw.optJSONObject("feeds") ?: fail("\"feeds\" is missing")
-    val explore: Request = request(feeds.optJSONObject("explore"), "feeds.explore", media = true) ?: fail("\"feeds.explore\" is missing")
-    val group: Request? = request(feeds.optJSONObject("group"), "feeds.group", media = true)
-    val creator: Request? = request(feeds.optJSONObject("creator"), "feeds.creator", media = true)
-    val search: Request? = request(feeds.optJSONObject("search"), "feeds.search", media = true)
+    val explore: Request = request(feeds.optJSONObject("explore"), "feeds.explore", Kind.MEDIA) ?: fail("\"feeds.explore\" is missing")
+    val group: Request? = request(feeds.optJSONObject("group"), "feeds.group", Kind.MEDIA)
+    val creator: Request? = request(feeds.optJSONObject("creator"), "feeds.creator", Kind.MEDIA)
+    val search: Request? = request(feeds.optJSONObject("search"), "feeds.search", Kind.MEDIA)
 
     private val groupsObj = raw.optJSONObject("groups")
     /** Fixed list of groups: {"id", "name", "image", "meta"}. */
     val staticGroups: List<JSONObject> = groupsObj?.optJSONArray("static")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }.orEmpty()
-    val groupsList: Request? = request(groupsObj?.optJSONObject("list"), "groups.list", media = false)
-    val groupsSearch: Request? = request(groupsObj?.optJSONObject("search"), "groups.search", media = false)
+    val groupsList: Request? = request(groupsObj?.optJSONObject("list"), "groups.list", Kind.GROUP)
+    val groupsSearch: Request? = request(groupsObj?.optJSONObject("search"), "groups.search", Kind.GROUP)
     /** Signing in to the site, if it has accounts. */
     val login: LoginSpec? = raw.optJSONObject("login")?.let { LoginSpec.parse(it) { m -> fail(m) } }
 
     /** Menu → Browse: a group's threads (or albums, posts...), each opening the creator feed. */
-    val threads: Request? = request(raw.optJSONObject("browse")?.optJSONObject("threads"), "browse.threads", media = false)
+    val threads: Request? = request(raw.optJSONObject("browse")?.optJSONObject("threads"), "browse.threads", Kind.GROUP)
 
     init {
         if (!id.matches(Regex("[A-Z][A-Z0-9_]{1,30}"))) fail("\"id\" must be 2-31 CAPITALS, digits or _, starting with a letter")
@@ -96,64 +151,196 @@ class ExtensionSpec private constructor(val raw: JSONObject) {
         val local = base.host == "localhost" || base.host == "127.0.0.1"
         if (base.scheme != "https" && !local) fail("\"baseUrl\" must use https")
         if (threads != null && creator == null) fail("\"browse.threads\" needs \"feeds.creator\" to open a thread")
-        if (threads != null && !threads.fields.containsKey("id")) fail("\"browse.threads.fields.id\" is missing")
         staticGroups.forEachIndexed { i, g -> if (g.str("id") == null) fail("\"groups.static[$i].id\" is missing") }
+        detail?.let { d ->
+            if (!d.request.fields.containsKey("video") && !d.request.fields.containsKey("image")) fail("\"detail.fields\" needs \"video\" or \"image\"")
+        }
     }
 
-    private fun request(o: JSONObject?, where: String, media: Boolean): Request? {
-        o ?: return null
-        val url = o.str("url") ?: fail("\"$where.url\" is missing")
-        val items = o.str("items") ?: fail("\"$where.items\" is missing")
-        val fo = o.optJSONObject("fields") ?: fail("\"$where.fields\" is missing")
-        val fields = fo.keys().asSequence().associateWith { k ->
-            when (val v = fo.get(k)) {
-                is String -> Field(v, null)
-                is JSONObject -> Field(v.str("value") ?: fail("\"$where.fields.$k.value\" is missing"),
-                    v.str("regex")?.let { r -> runCatching { Regex(r) }.getOrElse { fail("\"$where.fields.$k.regex\" isn't a valid regex") } })
-                else -> fail("\"$where.fields.$k\" must be text or {\"value\", \"regex\"}")
-            }
+    private enum class Kind { MEDIA, GROUP, DETAIL }
+
+    private fun call(o: JSONObject, where: String, urlRequired: Boolean = true): Call {
+        val url = o.str("url") ?: if (urlRequired) fail("\"$where.url\" is missing") else ""
+        val body = if (o.has("body") && !o.isNull("body")) o.get("body") else null
+        if (body != null && body !is String && body !is JSONObject && body !is JSONArray) fail("\"$where.body\" must be text or JSON")
+        val method = o.optString("method", if (body != null) "POST" else "GET").uppercase()
+        if (method !in METHODS) fail("\"$where.method\" must be one of ${METHODS.joinToString()}")
+        val bodyType = o.optString("bodyType", if (body is String) "form" else "json").lowercase()
+        if (bodyType !in setOf("json", "form", "raw")) fail("\"$where.bodyType\" must be json, form or raw")
+        val render = when (val r = o.opt("render")) {
+            is JSONObject -> RenderSpec(r.str("waitFor"), r.str("click"), r.optInt("clicks", 1).coerceIn(1, 50), r.str("then"),
+                r.optLong("timeoutMs", 20_000).coerceIn(2_000, 60_000))
+            true -> RenderSpec(null, null, 1, null, 20_000)
+            null, false -> null
+            else -> fail("\"$where.render\" must be true or {\"waitFor\", \"click\", \"then\"}")
         }
-        if (!fields.containsKey("id")) fail("\"$where.fields.id\" is missing")
-        if (media && !fields.containsKey("video") && !fields.containsKey("image")) fail("\"$where.fields\" needs \"video\" or \"image\"")
-        if (!media && !fields.containsKey("name") && !fields.containsKey("title")) fail("\"$where.fields\" needs \"name\" or \"title\"")
+        return Call(url, method, body, bodyType, o.optJSONObject("headers").strMap(), render)
+    }
+
+    private fun field(v: Any?, where: String): Field {
+        fun alt(x: Any?, regex: Regex?): List<Alt> = when (x) {
+            is String -> listOf(Alt(x, regex))
+            is JSONArray -> (0 until x.length()).flatMap { i ->
+                when (val e = x.opt(i)) {
+                    is String -> listOf(Alt(e, regex))
+                    is JSONObject -> field(e, "$where[$i]").alts
+                    else -> fail("\"$where[$i]\" must be text or {\"value\", \"regex\"}")
+                }
+            }
+            else -> fail("\"$where.value\" must be text or a list")
+        }
+        return when (v) {
+            is String -> Field(listOf(Alt(v, null)))
+            is JSONArray -> Field(alt(v, null))
+            is JSONObject -> {
+                val regex = v.str("regex")?.let { r -> runCatching { Regex(r) }.getOrElse { fail("\"$where.regex\" isn't a valid regex") } }
+                if (!v.has("value")) fail("\"$where.value\" is missing")
+                Field(alt(v.get("value"), regex), v.optJSONObject("headers").strMap())
+            }
+            else -> fail("\"$where\" must be text, a list, or {\"value\", \"regex\"}")
+        }
+    }
+
+    private fun fields(o: JSONObject?, where: String): Map<String, Field> =
+        o?.let { fo -> fo.keys().asSequence().associateWith { k -> field(fo.get(k), "$where.$k") } }.orEmpty()
+
+    private fun request(o: JSONObject?, where: String, kind: Kind): Request? {
+        o ?: return null
+        val c = call(o, where, urlRequired = kind != Kind.DETAIL)
+        val items = when (val i = o.opt("items")) {
+            is String -> listOf(i)
+            is JSONArray -> i.strings()
+            null -> if (kind == Kind.DETAIL) emptyList() else fail("\"$where.items\" is missing")
+            else -> fail("\"$where.items\" must be text or a list")
+        }
+        val fo = o.optJSONObject("fields") ?: fail("\"$where.fields\" is missing")
+        val fields = fields(fo, "$where.fields")
+        if (kind != Kind.DETAIL && !fields.containsKey("id")) fail("\"$where.fields.id\" is missing")
+        if (kind == Kind.MEDIA && detail == null && !fields.containsKey("video") && !fields.containsKey("image"))
+            fail("\"$where.fields\" needs \"video\" or \"image\" (or a \"detail\" page that has them)")
+        if (kind == Kind.GROUP && !fields.containsKey("name") && !fields.containsKey("title")) fail("\"$where.fields\" needs \"name\" or \"title\"")
         val p = o.optJSONObject("paging")
         val paging = when (p?.optString("type")?.lowercase()) {
             null, "", "none" -> Paging.None
             "page" -> Paging.Pages(p.optInt("start", 1), p.optInt("maxPages", 100).coerceIn(1, 1000))
+            "offset" -> Paging.Offset(p.optInt("start", 0), p.optInt("step", 20).coerceAtLeast(1), p.optInt("maxPages", 100).coerceIn(1, 1000))
             "cursor" -> Paging.Cursor(p.str("next") ?: fail("\"$where.paging.next\" is missing"))
             "nexturl", "next" -> Paging.NextUrl(p.str("next"))
-            else -> fail("\"$where.paging.type\" must be page, cursor, nextUrl or none")
+            else -> fail("\"$where.paging.type\" must be page, offset, cursor, nextUrl or none")
         }
-        if (type == Type.JSON && paging is Paging.NextUrl && paging.next == null) fail("\"$where.paging.next\" (JSON path to the next URL) is missing")
-        return Request(url, paging, items, fields)
+        val steps = o.optJSONArray("steps")?.let { a ->
+            (0 until a.length()).map { i ->
+                val so = a.optJSONObject(i) ?: fail("\"$where.steps[$i]\" must be an object")
+                Step(call(so, "$where.steps[$i]"), fields(so.optJSONObject("extract") ?: fail("\"$where.steps[$i].extract\" is missing"), "$where.steps[$i].extract"))
+            }
+        }.orEmpty()
+        val format = when (o.optString("format").lowercase()) {
+            "" , "auto" -> null
+            "json" -> Type.JSON
+            "html" -> Type.HTML
+            else -> fail("\"$where.format\" must be json, html or auto")
+        }
+        return Request(c, steps, paging, items, o.str("each"), fields, o.optJSONObject("mediaHeaders").strMap(), format)
     }
 
     companion object {
-        const val SCHEMA = 1
+        const val SCHEMA = 2
+        private val METHODS = listOf("GET", "POST", "PUT", "PATCH", "DELETE")
 
         fun parse(text: String): ExtensionSpec {
             val o = try { JSONObject(text) } catch (e: Exception) { fail("not valid JSON (${e.message})") }
-            val schema = o.optInt("schema", SCHEMA)
+            val schema = o.optInt("schema", 1)
             if (schema > SCHEMA) fail("needs a newer version of the app (schema $schema)")
             return ExtensionSpec(o)
         }
 
         private fun JSONObject.str(k: String): String? = optString(k).takeIf { has(k) && !isNull(k) && it.isNotBlank() }
+        private fun JSONObject?.strMap(): Map<String, String> = this?.let { m -> m.keys().asSequence().associateWith { m.optString(it) } }.orEmpty()
         private fun fail(msg: String): Nothing = throw ExtensionException(msg)
+    }
+}
+
+/**
+ * Values for one result: its [fields] read from [node], with {variables} from [vars], other
+ * fields as {$name} (and regex groups as {$name.1}), and the enclosing result as ^expr /
+ * {^expr} when this is an "each" child ([parent]; missing fields fall back to it).
+ */
+class FieldScope(
+    val node: Any?,
+    val vars: Map<String, String>,
+    private val fields: Map<String, ExtensionSpec.Field>,
+    val parent: FieldScope? = null,
+) {
+    private val values = HashMap<String, String?>()
+    private val groups = HashMap<String, List<String>>()
+    private val busy = HashSet<String>()
+
+    fun has(name: String) = fields.containsKey(name)
+
+    fun field(name: String): String? {
+        if (values.containsKey(name)) return values[name]
+        val f = fields[name] ?: return parent?.field(name)
+        if (!busy.add(name)) return null // a field that refers to itself
+        var out: String? = null
+        for (alt in f.alts) {
+            val v = evalAlt(name, alt)
+            if (!v.isNullOrEmpty()) { out = v; break }
+        }
+        busy.remove(name)
+        if (out == null) out = parent?.field(name)
+        values[name] = out
+        return out
+    }
+
+    /** Headers named on [name]'s field, filled in. */
+    fun headersOf(name: String): Map<String, String> = fields[name]?.headers.orEmpty().fill()
+
+    fun Map<String, String>.fill(): Map<String, String> = mapNotNull { (k, v) -> Templates.fill(v, ::resolve)?.let { k to it } }.toMap()
+
+    private fun evalAlt(name: String, alt: ExtensionSpec.Alt): String? {
+        val e = alt.expr
+        val v = when {
+            e.startsWith("=") -> e.substring(1)
+            Templates.has(e) -> Templates.fill(e, ::resolve)
+            else -> read(e)
+        } ?: return null
+        val r = alt.regex ?: return v.also { groups[name] = listOf(it) }
+        val m = r.find(v) ?: return null
+        groups[name] = m.groupValues
+        return m.groupValues.getOrNull(1) ?: m.value
+    }
+
+    /** An expression against this result (^ = the enclosing one). */
+    fun read(expr: String): String? =
+        if (expr.startsWith("^")) parent?.read(expr.substring(1)) else Exprs.text(node, expr)
+
+    /** A {placeholder}: $field, $field.N, ^..., a variable, or an expression. */
+    fun resolve(key: String): String? {
+        if (key.length > 1 && key[0] == '$' && key[1].isLetter()) {
+            val ref = key.substring(1)
+            val name = ref.substringBefore('.')
+            val v = field(name) ?: return null
+            val n = ref.substringAfter('.', "").ifEmpty { return v }.toIntOrNull() ?: return null
+            return groups[name]?.getOrNull(n)
+        }
+        if (key.startsWith("^")) return parent?.resolve(key.substring(1))
+        vars[key]?.let { return it }
+        return read(key)
     }
 }
 
 /** A source run from an [ExtensionSpec]. */
 class ExtensionProvider(
-    val spec: ExtensionSpec, id: ProviderId, http: OkHttpClient, private val logins: ExtensionLogins? = null,
+    val spec: ExtensionSpec,
+    id: ProviderId,
+    http: OkHttpClient,
+    private val logins: ExtensionLogins? = null,
+    renderer: PageRenderer? = null,
 ) : ExternalProvider(id) {
     /** With a login, requests carry the site's saved cookies. */
     private val client = if (spec.login != null && logins != null) http.newBuilder().cookieJar(logins.jar(spec.id)).build() else http
-    private val json = if (spec.type == ExtensionSpec.Type.JSON)
-        JsonClient(client, spec.baseUrl, spec.name, spec.minIntervalMs, spec.headers, spec.hosts, if (spec.obeyRobots) RobotsGate(client, spec.name) else null,
-            anyHost = true, dynamicHeaders = ::loginHeaders) else null
-    private val html = if (spec.type == ExtensionSpec.Type.HTML)
-        HtmlClient(client, spec.baseUrl, spec.name, spec.minIntervalMs, spec.hosts, anyHost = true, headers = ::loginHeaders, obeyRobots = spec.obeyRobots) else null
+    private val net = ExtensionHttp(client, spec.name, spec.minIntervalMs, spec.obeyRobots, renderer)
+    private val base: HttpUrl = spec.baseUrl.toHttpUrl()
 
     // ---- login -------------------------------------------------------------------------------
 
@@ -213,41 +400,112 @@ class ExtensionProvider(
     private fun sortValue(sort: SortMode) = spec.sort[sort.name] ?: spec.sort["default"].orEmpty()
 
     private suspend fun media(req: ExtensionSpec.Request, vars: Map<String, String>, cursor: String?): CursorPage<MediaItem> =
-        fetch(req, vars, cursor) { get -> toMedia(get) }
+        fetch(req, vars, cursor) { scope, index -> toMedia(req, scope, index) }
 
-    private fun toMedia(get: (String) -> String?): MediaItem? {
-        val raw = get("id")?.takeIf { it.isNotBlank() } ?: return null
-        val kindText = get("kind")?.lowercase()
-        val video = get("video").orEmpty()
-        val image = get("image").orEmpty()
+    private fun toMedia(req: ExtensionSpec.Request, s: FieldScope, index: Int): MediaItem? {
+        var raw = s.field("id")?.takeIf { it.isNotBlank() } ?: return null
+        if (index >= 0 && raw == s.parent?.field("id")) raw = "$raw#$index"
+        val kindText = s.field("kind")?.lowercase()
+        val video = s.field("video").orEmpty()
+        val image = s.field("image").orEmpty()
+        val detail = spec.detail
         val isVideo = when {
             kindText != null && "video" in kindText -> true
-            kindText != null && "image" in kindText -> false
-            kindText != null -> return null // e.g. audio: not shown
-            else -> video.isNotEmpty()
+            kindText != null && ("image" in kindText || "photo" in kindText || "picture" in kindText) -> false
+            kindText != null && detail == null -> return null // e.g. audio: not shown
+            video.isNotEmpty() -> true
+            image.isNotEmpty() -> false
+            detail != null -> detail.request.fields.containsKey("video")
+            else -> return null
         }
         val hd = if (isVideo) video else image
-        if (hd.isEmpty()) return null
-        val sd = (if (isVideo) get("videoSd") else get("imageSd")).orEmpty().ifEmpty { hd }
-        val thumb = get("thumb").orEmpty().ifEmpty { if (isVideo) "" else hd }
-        val creator = get("creator").orEmpty()
+        val needsDetail = detail != null && (detail.always || hd.isEmpty())
+        if (hd.isEmpty() && !needsDetail) return null
+        val detailUrl = if (!needsDetail) "" else {
+            val u = Templates.fill(detail!!.urlTemplate, s::resolve)?.takeIf { it.isNotBlank() } ?: return null
+            (s.vars["response.url"]?.toHttpUrlOrNull() ?: base).resolve(u)?.toString() ?: return null
+        }
+        val sd = (if (isVideo) s.field("videoSd") else s.field("imageSd")).orEmpty().ifEmpty { hd }
+        val thumb = s.field("thumb").orEmpty().ifEmpty { if (isVideo) "" else hd }
+        val creator = s.field("creator").orEmpty()
+        val headers = with(s) { spec.mediaHeaders.fill() + req.mediaHeaders.fill() } + MEDIA_FIELDS.flatMap { s.headersOf(it).entries }.associate { it.key to it.value }
         return MediaItem(
             id = mediaId(raw),
             creator = creator,
-            title = get("title").orEmpty(),
-            niches = listOfNotNull(get("group")?.takeIf { it.isNotBlank() }),
+            title = s.field("title").orEmpty(),
+            niches = listOfNotNull(s.field("group")?.takeIf { it.isNotBlank() }),
             kind = if (isVideo) MediaKind.VIDEO else MediaKind.IMAGE,
             hdUrl = hd,
             sdUrl = sd,
             thumb = thumb,
-            poster = get("poster").orEmpty().ifEmpty { thumb },
-            width = get("width")?.toDoubleOrNull()?.toInt() ?: 0,
-            height = get("height")?.toDoubleOrNull()?.toInt() ?: 0,
-            hasAudio = get("audio")?.let { it.equals("true", true) || it == "1" } ?: isVideo,
-            durationSec = get("duration")?.toFloatOrNull() ?: 0f,
+            poster = s.field("poster").orEmpty().ifEmpty { thumb },
+            width = s.field("width")?.toDoubleOrNull()?.toInt() ?: 0,
+            height = s.field("height")?.toDoubleOrNull()?.toInt() ?: 0,
+            hasAudio = s.field("audio")?.let { it.equals("true", true) || it == "1" } ?: isVideo,
+            durationSec = s.field("duration")?.toFloatOrNull() ?: 0f,
             provider = id,
-            creatorName = get("creatorName").orEmpty().ifEmpty { if (creator.isNotEmpty()) id.creatorLabel(creator) else "" },
+            creatorName = s.field("creatorName").orEmpty().ifEmpty { if (creator.isNotEmpty()) id.creatorLabel(creator) else "" },
+            headers = headers,
+            detailUrl = detailUrl,
         )
+    }
+
+    // ---- detail pages ------------------------------------------------------------------------
+
+    private val resolved = object : LinkedHashMap<String, Pair<Long, MediaItem>>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, MediaItem>>?) = size > 300
+    }
+
+    override fun resolvedNow(item: MediaItem): MediaItem? {
+        if (!item.needsResolve) return item
+        return synchronized(resolved) { resolved[item.key]?.takeIf { System.currentTimeMillis() - it.first < DETAIL_TTL_MS }?.second }
+    }
+
+    override suspend fun resolve(item: MediaItem): MediaItem {
+        resolvedNow(item)?.let { return it }
+        val detail = spec.detail ?: return item.copy(detailUrl = "")
+        val req = detail.request
+        val vars = baseVars() + mapOf(
+            "id" to item.id.removePrefix(id.prefix), "detailUrl" to item.detailUrl,
+            "title" to item.title, "creator" to item.creator,
+        )
+        val stepVars = runSteps(req.steps, vars)
+        val loaded = load(req.call, stepVars, req.format, urlOverride = item.detailUrl)
+        val node = req.items.firstNotNullOfOrNull { Exprs.list(loaded.root, it).firstOrNull() } ?: loaded.root
+        val s = FieldScope(node, loaded.vars, req.fields)
+        val kindText = s.field("kind")?.lowercase()
+        val video = s.field("video").orEmpty().ifEmpty { if (item.kind == MediaKind.VIDEO) item.hdUrl else "" }
+        val image = s.field("image").orEmpty().ifEmpty { if (item.kind == MediaKind.IMAGE) item.hdUrl else "" }
+        val isVideo = when {
+            kindText != null && "video" in kindText -> true
+            kindText != null && ("image" in kindText || "photo" in kindText) -> false
+            video.isNotEmpty() -> true
+            image.isNotEmpty() -> false
+            else -> item.kind == MediaKind.VIDEO
+        }
+        val hd = if (isVideo) video else image
+        if (hd.isEmpty()) throw ApiException("Couldn't find the ${if (isVideo) "video" else "picture"} on its ${spec.name} page")
+        val sd = (if (isVideo) s.field("videoSd") else s.field("imageSd")).orEmpty().ifEmpty { hd }
+        val headers = item.headers + with(s) { spec.mediaHeaders.fill() + req.mediaHeaders.fill() } +
+            MEDIA_FIELDS.flatMap { s.headersOf(it).entries }.associate { it.key to it.value }
+        val thumb = s.field("thumb") ?: item.thumb
+        val out = item.copy(
+            kind = if (isVideo) MediaKind.VIDEO else MediaKind.IMAGE,
+            hdUrl = hd,
+            sdUrl = sd,
+            thumb = thumb,
+            poster = s.field("poster") ?: item.poster.ifEmpty { thumb },
+            title = s.field("title") ?: item.title,
+            creator = s.field("creator") ?: item.creator,
+            width = s.field("width")?.toDoubleOrNull()?.toInt() ?: item.width,
+            height = s.field("height")?.toDoubleOrNull()?.toInt() ?: item.height,
+            durationSec = s.field("duration")?.toFloatOrNull() ?: item.durationSec,
+            hasAudio = s.field("audio")?.let { it.equals("true", true) || it == "1" } ?: if (item.kind == MediaKind.VIDEO) item.hasAudio else isVideo,
+            headers = headers,
+            detailUrl = "",
+        )
+        synchronized(resolved) { resolved[item.key] = System.currentTimeMillis() to out }
+        return out
     }
 
     // ---- browse page and Menu → Browse ---------------------------------------------------
@@ -259,19 +517,19 @@ class ExtensionProvider(
 
     private fun labelFor(groupId: String, name: String) = spec.groupLabel.replace("{id}", groupId).replace("{name}", name)
 
-    private fun toGroup(get: (String) -> String?): Followable? {
-        val gid = get("id")?.takeIf { it.isNotBlank() } ?: return null
-        val name = get("name") ?: get("title") ?: gid
-        return groupOf(gid, labelFor(gid, name), get("meta").orEmpty()).copy(image = get("image").orEmpty())
+    private fun toGroup(s: FieldScope): Followable? {
+        val gid = s.field("id")?.takeIf { it.isNotBlank() } ?: return null
+        val name = s.field("name") ?: s.field("title") ?: gid
+        return groupOf(gid, labelFor(gid, name), s.field("meta").orEmpty()).copy(image = s.field("image").orEmpty())
     }
 
     override suspend fun listGroups(cursor: String?): CursorPage<Followable> = when {
-        spec.groupsList != null -> fetch(spec.groupsList, emptyMap(), cursor) { toGroup(it) }
+        spec.groupsList != null -> fetch(spec.groupsList, emptyMap(), cursor) { s, _ -> toGroup(s) }
         else -> CursorPage(if (cursor == null) staticGroups() else emptyList(), null)
     }
 
     override suspend fun findGroups(query: String, cursor: String?): CursorPage<Followable> = when {
-        spec.groupsSearch != null -> fetch(spec.groupsSearch, mapOf("query" to query), cursor) { toGroup(it) }
+        spec.groupsSearch != null -> fetch(spec.groupsSearch, mapOf("query" to query), cursor) { s, _ -> toGroup(s) }
         cursor != null -> CursorPage(emptyList(), null)
         else -> CursorPage(listGroups(null).items.filter { it.name.contains(query, true) || it.id.contains(query, true) }, null)
     }
@@ -291,10 +549,11 @@ class ExtensionProvider(
         }
         if (!path.startsWith("group:")) return BrowseLevel(emptyList())
         val gid = path.removePrefix("group:")
-        val p = fetch(threads, mapOf("group" to gid), cursors[page]) { get ->
-            val tid = get("id")?.takeIf { it.isNotBlank() } ?: return@fetch null
-            BrowseNode.gallery((get("title") ?: get("name") ?: tid).take(80), FeedSource.Creator(tid, id), get("meta").orEmpty(), get("image").orEmpty(),
-                follow = if (id.creatorsFollowable) creatorOf(tid, get("title") ?: tid) else null)
+        val p = fetch(threads, mapOf("group" to gid), cursors[page]) { s, _ ->
+            val tid = s.field("id")?.takeIf { it.isNotBlank() } ?: return@fetch null
+            val title = s.field("title") ?: s.field("name") ?: tid
+            BrowseNode.gallery(title.take(80), FeedSource.Creator(tid, id), s.field("meta").orEmpty(), s.field("image").orEmpty(),
+                follow = if (id.creatorsFollowable) creatorOf(tid, title) else null)
         }
         if (p.next != null) cursors[page + 1] = p.next
         val all = if (page == 1 && spec.group != null) {
@@ -306,58 +565,152 @@ class ExtensionProvider(
 
     // ---- the request engine --------------------------------------------------------------
 
+    /** A response, parsed: [root] is a Jsoup Document or a JSON value. */
+    private class Loaded(val page: FetchedPage, val root: Any?, val vars: Map<String, String>)
+
+    private fun baseVars(): Map<String, String> = mapOf(
+        "baseUrl" to spec.baseUrl.trimEnd('/'),
+        "now" to (System.currentTimeMillis() / 1000).toString(),
+        "nowms" to System.currentTimeMillis().toString(),
+    ) + (logins?.token(spec.id)?.takeIf { isLoggedIn }?.let { mapOf("token" to it) } ?: emptyMap())
+
+    private suspend fun load(call: ExtensionSpec.Call, vars: Map<String, String>, format: ExtensionSpec.Type?, urlOverride: String? = null): Loaded {
+        val get = { k: String -> vars[k] }
+        val text = urlOverride ?: Templates.fill(call.url, get, encode = true, keepMissing = true)!!
+        val url = base.resolve(text)?.takeIf { it.scheme == "https" || it.scheme == "http" }
+            ?: throw ApiException("Bad address for ${spec.name}: $text")
+        val headers = (spec.headers + call.headers).mapValues { Templates.fill(it.value, get, keepMissing = true)!! } + loginHeaders()
+        val page = authed {
+            if (call.render != null) {
+                val cookies = client.cookieJar.loadForRequest(url).joinToString("; ") { "${it.name}=${it.value}" }.ifEmpty { null }
+                net.render(url, headers, cookies, call.render)
+            } else net.send(url, call.method, body(call, get, headers), headers)
+        }
+        val root = withContext(Dispatchers.Default) { parse(page, format) }
+        val loaded = Loaded(page, root, vars + page.vars())
+        spec.login?.loggedOutWhen?.let { if (Exprs.value(root, it) != null) loggedOut() }
+        return loaded
+    }
+
+    private fun parse(page: FetchedPage, format: ExtensionSpec.Type?): Any? {
+        val t = page.text.trimStart()
+        val isJson = when (format) {
+            ExtensionSpec.Type.JSON -> true
+            ExtensionSpec.Type.HTML -> false
+            null -> "json" in page.contentType || t.startsWith("{") || t.startsWith("[")
+        }
+        if (isJson) {
+            if (t.startsWith("<")) throw ApiException("${spec.name} sent a web page instead of data (it may want a login, age check or captcha).")
+            return Exprs.parseJson(t) ?: throw ApiException("${spec.name} sent data the app couldn't read")
+        }
+        return Jsoup.parse(page.text, page.url.toString())
+    }
+
+    private fun body(call: ExtensionSpec.Call, get: (String) -> String?, headers: Map<String, String>): RequestBody? {
+        val b = call.body ?: return null
+        val contentType = headers.entries.firstOrNull { it.key.equals("Content-Type", true) }?.value
+        return when {
+            b is JSONObject && call.bodyType == "form" -> FormBody.Builder().apply {
+                b.keys().forEach { k -> add(k, Templates.fill(b.optString(k), get, keepMissing = true)!!) }
+            }.build()
+            b is JSONObject || b is JSONArray -> fillJson(b, get).toString().toRequestBody((contentType ?: "application/json").toMediaType())
+            else -> Templates.fill(b.toString(), get, keepMissing = true)!!.toRequestBody(
+                (contentType ?: when (call.bodyType) {
+                    "json" -> "application/json"
+                    "form" -> "application/x-www-form-urlencoded"
+                    else -> "text/plain; charset=utf-8"
+                }).toMediaType()
+            )
+        }
+    }
+
+    private fun fillJson(v: Any?, get: (String) -> String?): Any? = when (v) {
+        is JSONObject -> JSONObject().also { o -> v.keys().forEach { k -> o.put(k, fillJson(v.get(k), get)) } }
+        is JSONArray -> JSONArray().also { a -> (0 until v.length()).forEach { a.put(fillJson(v.get(it), get)) } }
+        is String -> Templates.typed(v, get) ?: JSONObject.NULL
+        else -> v
+    }
+
+    private val stepCache = HashMap<String, Pair<Long, Map<String, String>>>()
+
+    /** Runs [steps] in order; each one's extracted values join the variables. */
+    private suspend fun runSteps(steps: List<ExtensionSpec.Step>, vars: Map<String, String>): Map<String, String> {
+        var cur = vars
+        for (step in steps) {
+            val get = { k: String -> cur[k] }
+            val key = step.call.method + " " + Templates.fill(step.call.url, get, encode = true, keepMissing = true) + " " +
+                (step.call.body?.let { Templates.fill(it.toString(), get, keepMissing = true) } ?: "")
+            val cached = synchronized(stepCache) { stepCache[key]?.takeIf { System.currentTimeMillis() - it.first < STEP_TTL_MS }?.second }
+            val extracted = cached ?: run {
+                val loaded = load(step.call, cur, null)
+                val s = FieldScope(loaded.root, loaded.vars, step.extract)
+                step.extract.keys.associateWith { name ->
+                    s.field(name) ?: throw ApiException("${spec.name}: couldn't find \"$name\" (step ${steps.indexOf(step) + 1})")
+                }.also { synchronized(stepCache) { stepCache[key] = System.currentTimeMillis() to it } }
+            }
+            cur = cur + extracted
+        }
+        return cur
+    }
+
     /**
-     * Runs [req] for one page and maps each result with [map], which reads fields by name.
-     * [cursor] is this engine's own: a page number, a cursor value or a next-page URL.
+     * Runs [req] for one page and maps each result with [map] (index ≥ 0 for "each" children).
+     * [cursor] is this engine's own: a page number, offset, cursor value or next-page URL.
      */
     private suspend fun <T> fetch(
-        req: ExtensionSpec.Request, vars: Map<String, String>, cursor: String?, map: ((String) -> String?) -> T?,
+        req: ExtensionSpec.Request, extra: Map<String, String>, cursor: String?, map: (FieldScope, Int) -> T?,
     ): CursorPage<T> {
         val paging = req.paging
-        val pageNo = (paging as? ExtensionSpec.Paging.Pages)?.let { cursor?.toIntOrNull() ?: it.start }
-        val url = when {
-            paging is ExtensionSpec.Paging.NextUrl && cursor != null -> cursor
-            else -> fill(req.url, vars + mapOf(
-                "page" to (pageNo ?: 1).toString(),
-                "cursor" to (if (paging is ExtensionSpec.Paging.Cursor) cursor.orEmpty() else ""),
-            ))
+        val vars = HashMap(baseVars() + extra)
+        var pageNo = 1
+        var offset = 0
+        when (paging) {
+            is ExtensionSpec.Paging.Pages -> { pageNo = cursor?.toIntOrNull() ?: paging.start; vars["page"] = pageNo.toString() }
+            is ExtensionSpec.Paging.Offset -> {
+                offset = cursor?.toIntOrNull() ?: paging.start
+                pageNo = (offset - paging.start) / paging.step + 1
+                vars["offset"] = offset.toString(); vars["page"] = pageNo.toString()
+            }
+            is ExtensionSpec.Paging.Cursor -> vars["cursor"] = cursor.orEmpty()
+            else -> vars["page"] = "1"
         }
+        val withSteps = runSteps(req.steps, vars)
+        val loaded = load(req.call, withSteps, req.format, urlOverride = if (paging is ExtensionSpec.Paging.NextUrl) cursor else null)
         val out = ArrayList<T>()
-        var next: String? = null
-        when (spec.type) {
-            ExtensionSpec.Type.JSON -> {
-                val root: Any = authed { json!!.getAny(url) }
-                spec.login?.loggedOutWhen?.let { if (JsonPaths.get(root, it) != null) loggedOut() }
-                val arr = JsonPaths.get(root, req.items)
-                val list = when (arr) {
-                    is JSONArray -> (0 until arr.length()).map { arr.opt(it) }
-                    null -> emptyList()
-                    else -> listOf(arr)
-                }
-                withContext(Dispatchers.Default) {
-                    list.forEach { el -> map { f -> req.fields[f]?.let { eval(it) { e -> JsonPaths.text(el, e) } } }?.let(out::add) }
-                }
-                next = when (paging) {
-                    is ExtensionSpec.Paging.Cursor -> JsonPaths.text(root, paging.next)?.takeIf { it.isNotBlank() }
-                    is ExtensionSpec.Paging.NextUrl -> JsonPaths.text(root, paging.next!!)?.takeIf { it.isNotBlank() }
-                    else -> null
+        withContext(Dispatchers.Default) {
+            val nodes = req.items.flatMap { Exprs.list(loaded.root, it) }
+            nodes.forEach { node ->
+                val scope = FieldScope(node, loaded.vars, req.fields)
+                if (req.each == null) map(scope, -1)?.let(out::add)
+                else Exprs.list(node, req.each).forEachIndexed { i, child ->
+                    map(FieldScope(child, loaded.vars, req.fields, parent = scope), i)?.let(out::add)
                 }
             }
-            ExtensionSpec.Type.HTML -> {
-                val doc: Document = authed { html!!.document(url) }
-                spec.login?.loggedOutWhen?.let { if (doc.selectFirst(it) != null) loggedOut() }
-                withContext(Dispatchers.Default) {
-                    doc.select(req.items).forEach { el -> map { f -> req.fields[f]?.let { eval(it) { e -> HtmlFields.text(el, e) } } }?.let(out::add) }
-                }
-                if (paging is ExtensionSpec.Paging.NextUrl) next = html!!.nextPageUrl(doc, paging.next)
+        }
+        val rootScope = FieldScope(loaded.root, loaded.vars, emptyMap())
+        fun readNext(expr: String) = (if (Templates.has(expr)) Templates.fill(expr, rootScope::resolve) else rootScope.read(expr))?.takeIf { it.isNotBlank() }
+        var next: String? = when (paging) {
+            is ExtensionSpec.Paging.Pages -> if (out.isNotEmpty() && pageNo - paging.start + 1 < paging.maxPages) (pageNo + 1).toString() else null
+            is ExtensionSpec.Paging.Offset -> if (out.isNotEmpty() && pageNo < paging.maxPages) (offset + paging.step).toString() else null
+            is ExtensionSpec.Paging.Cursor -> readNext(paging.next)
+            is ExtensionSpec.Paging.NextUrl -> {
+                val n = paging.next?.let(::readNext) ?: (loaded.root as? Document)?.let(::autoNext)
+                n?.let { loaded.page.url.resolve(it)?.toString() }
             }
+            ExtensionSpec.Paging.None -> null
         }
-        if (paging is ExtensionSpec.Paging.Pages) {
-            val p = pageNo!!
-            next = if (out.isNotEmpty() && p - paging.start + 1 < paging.maxPages) (p + 1).toString() else null
-        }
-        if (next == cursor) next = null // a site repeating its last page
+        if (next == cursor || next == loaded.page.url.toString()) next = null // a site repeating its last page
         return CursorPage(out, next)
+    }
+
+    /** rel="next" links, then links saying "Next", "›", "»"... */
+    private fun autoNext(doc: Document): String? {
+        val here = doc.location()
+        val candidates = sequence {
+            yieldAll(doc.select("link[rel~=(?i)\\bnext\\b], a[rel~=(?i)\\bnext\\b]"))
+            yieldAll(doc.select("a[href]").filter { it.text().trim().lowercase() in NEXT_TEXTS })
+        }
+        return candidates.firstNotNullOfOrNull { e -> e.absUrl("href").takeIf { it.isNotEmpty() && it != here } }
     }
 
     /** A refusal (401/403) from a site with a login means it wants one. */
@@ -368,46 +721,29 @@ class ExtensionProvider(
     }
 
     companion object {
-        private val TEMPLATE = Regex("""\{([^{}]+)\}""")
+        private val MEDIA_FIELDS = listOf("video", "videoSd", "image", "imageSd", "thumb", "poster")
+        private val NEXT_TEXTS = setOf("next", "next page", "next ›", "next »", "next >", "›", "»", "older posts", "older", "load more")
+        private const val DETAIL_TTL_MS = 20 * 60_000L
+        private const val STEP_TTL_MS = 10 * 60_000L
 
         /** Fills {name} placeholders in a request URL, URL-encoding each value. */
-        fun fill(template: String, vars: Map<String, String>): String = TEMPLATE.replace(template) { m ->
-            val key = m.groupValues[1]
-            vars[key]?.let { URLEncoder.encode(it, "UTF-8").replace("+", "%20") } ?: m.value
-        }
+        fun fill(template: String, vars: Map<String, String>): String =
+            Templates.fill(template, { vars[it] }, encode = true, keepMissing = true)!!
 
-        /**
-         * One field: "=text" is literal; text with {expr|filter} is a template; anything else is
-         * an expression read by [read]. Then [ExtensionSpec.Field.regex] keeps its first group.
-         * Filters: url (encode), lower, upper, trim.
-         */
+        /** One field, read by [read] (expressions and template names alike). */
         fun eval(field: ExtensionSpec.Field, read: (String) -> String?): String? {
-            val e = field.expr
-            val value = when {
-                e.startsWith("=") -> e.substring(1)
-                '{' in e -> {
-                    var missing = false
-                    val filled = TEMPLATE.replace(e) { m ->
-                    val parts = m.groupValues[1].split('|').map { it.trim() }
-                    var v = read(parts[0]) ?: run { missing = true; "" }
-                    parts.drop(1).forEach { f ->
-                        v = when (f) {
-                            "url" -> URLEncoder.encode(v, "UTF-8").replace("+", "%20")
-                            "lower" -> v.lowercase()
-                            "upper" -> v.uppercase()
-                            "trim" -> v.trim()
-                            else -> v
-                        }
-                    }
-                    v
-                    }
-                    if (missing) null else filled
-                }
-                else -> read(e)
-            } ?: return null
-            val r = field.regex ?: return value
-            val m = r.find(value) ?: return null
-            return m.groupValues.getOrNull(1) ?: m.value
+            for (alt in field.alts) {
+                val e = alt.expr
+                val v = when {
+                    e.startsWith("=") -> e.substring(1)
+                    Templates.has(e) -> Templates.fill(e, read)
+                    else -> read(e)
+                } ?: continue
+                val r = alt.regex ?: return v
+                val m = r.find(v) ?: continue
+                return m.groupValues.getOrNull(1) ?: m.value
+            }
+            return null
         }
     }
 }
@@ -428,35 +764,19 @@ object JsonPaths {
         return cur
     }
 
-    fun text(root: Any?, path: String): String? = when (val v = get(root, path)) {
-        null -> null
-        is JSONObject, is JSONArray -> v.toString()
-        else -> v.toString()
-    }
+    fun text(root: Any?, path: String): String? = Exprs.toText(get(root, path))
 }
 
-/**
- * CSS selector fields: "h2" (text), "img@src" (attribute; links made absolute),
- * "@data-id" (the item's own attribute), "" or "." (the item's own text).
- */
+/** CSS selector fields on an element; see [Exprs]. */
 object HtmlFields {
-    private val URL_ATTRS = setOf("href", "src", "data-src", "poster", "srcset", "content", "data-href", "data-url")
-
-    fun text(el: Element, expr: String): String? {
-        val at = expr.lastIndexOf('@')
-        val (sel, attr) = if (at >= 0 && !expr.substring(at + 1).contains(' ')) expr.substring(0, at).trim() to expr.substring(at + 1) else expr.trim() to null
-        val target = if (sel.isEmpty() || sel == ".") el else el.selectFirst(sel) ?: return null
-        return when {
-            attr == null -> target.text().trim()
-            attr in URL_ATTRS -> target.absUrl(attr).ifEmpty { target.attr(attr) }.takeIf { it.isNotEmpty() }
-            else -> target.attr(attr).takeIf { target.hasAttr(attr) }
-        }
-    }
+    fun text(el: Element, expr: String): String? = Exprs.text(el, expr)
 }
 
 /** Installed extensions (files on the device) and the catalog (the repo's extensions/ folder). */
 class ExtensionStore(context: Context, private val http: OkHttpClient) {
     val logins = ExtensionLogins(context)
+    /** Browser view for extensions that "render" pages; set by the app before [loadInstalled]. */
+    var renderer: PageRenderer? = null
     private val dir = File(context.filesDir, "extensions").apply { mkdirs() }
 
     class Installed(val spec: ExtensionSpec, val provider: ExtensionProvider)
@@ -511,7 +831,7 @@ class ExtensionStore(context: Context, private val http: OkHttpClient) {
                 else throw ExtensionException("changing \"prefix\" needs the app restarting after removing the old version")
             else -> throw ExtensionException("\"id\" ${spec.id} is a built-in source")
         }
-        val provider = ExtensionProvider(spec, pid, http, logins)
+        val provider = ExtensionProvider(spec, pid, http, logins, renderer)
         installed[spec.id] = Installed(spec, provider)
         providers.put(provider)
     }

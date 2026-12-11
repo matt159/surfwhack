@@ -21,6 +21,8 @@ import com.surfwhack.tv.data.FourChanApi
 import com.surfwhack.tv.data.ProviderLock
 import com.surfwhack.tv.data.Providers
 import com.surfwhack.tv.data.ExtensionStore
+import com.surfwhack.tv.data.MediaHeaders
+import com.surfwhack.tv.ui.WebViewRenderer
 import com.surfwhack.tv.data.RedditApi
 import com.surfwhack.tv.data.RedditProvider
 import com.surfwhack.tv.data.RedgifsProvider
@@ -79,6 +81,8 @@ class App : Application(), ImageLoaderFactory {
                 if (req.header("User-Agent") == null) b.header("User-Agent", USER_AGENT)
                 chain.proceed(b.build())
             }
+            // Referer and the like for media hosts that need them (extensions' "mediaHeaders").
+            .addInterceptor(MediaHeaders.interceptor)
             .build()
         redgifs = RedgifsApi(http)
         history = History(filesDir, appScope)
@@ -91,7 +95,10 @@ class App : Application(), ImageLoaderFactory {
             )
         )
         // Installed extensions become sources too (and register their ids before saved data is read).
-        extensions = ExtensionStore(this, http).also { it.loadInstalled(providers) }
+        extensions = ExtensionStore(this, http).also {
+            it.renderer = WebViewRenderer(this)
+            it.loadInstalled(providers)
+        }
         providerLock = ProviderLock(prefs)
         feeds = FeedStore(providers, providerLock, prefs, history, appScope)
     }

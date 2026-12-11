@@ -58,6 +58,15 @@ interface Provider {
      */
     suspend fun browse(path: String, page: Int): BrowseLevel = BrowseLevel(emptyList())
 
+    /**
+     * The playable version of [item], for sources whose feeds list items before their media
+     * URL is known (extensions with a "detail" page). Throws [ApiException] if it can't be found.
+     */
+    suspend fun resolve(item: MediaItem): MediaItem = item
+
+    /** [resolve]'s answer if it's already known (no request needed), else null. */
+    fun resolvedNow(item: MediaItem): MediaItem? = if (item.detailUrl.isEmpty()) item else null
+
     /** Shown at the top of the browse page with no search text. */
     suspend fun featuredGroups(): List<Followable>
     suspend fun groups(page: Int): Page<Followable>

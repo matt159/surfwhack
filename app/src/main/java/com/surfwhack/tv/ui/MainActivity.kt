@@ -476,6 +476,8 @@ class MainActivity : FragmentActivity() {
                 if (spec.description.isNotBlank()) append(spec.description).append("\n\n")
                 append("Site: ").append(host).append("  ·  ").append(if (spec.type == ExtensionSpec.Type.JSON) "API (JSON)" else "web pages (HTML)")
                 append("\n").append(if (spec.locked) "Needs the source PIN" else "No PIN needed")
+                if (spec.detail != null) append("\nOpens each item's own page to find its media (when you play it)")
+                if (spec.renders) append("\nRenders some pages in a browser view (slower)")
                 if (spec.login != null) append("\nHas a login (").append(if (spec.login.type == LoginSpec.Type.WEB) "the site's login page" else "username and password").append(")")
                 append("\n").append(if (spec.obeyRobots) "Obeys the site's robots.txt" else "Ignores robots.txt")
                 append(" and asks at most once every ${spec.minIntervalMs / 1000.0}s.")
