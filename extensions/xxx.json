@@ -12,7 +12,7 @@
   "followCreators": true,
   "groupNoun": "category",
   "creatorNoun": "model",
-  "robots": true,
+  "robots": false,
   "mediaHeaders": {
     "Referer": "https://x-x-x.tube/"
   },
