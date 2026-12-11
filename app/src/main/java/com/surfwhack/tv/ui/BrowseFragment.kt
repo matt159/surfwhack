@@ -36,7 +36,13 @@ import kotlinx.coroutines.launch
  */
 class BrowseFragment : Fragment(), KeyHandler {
 
-    private val main get() = requireActivity() as MainActivity
+    /** Kept after detaching, so a handler that closes this screen can still navigate. */
+    private lateinit var main: MainActivity
+
+    override fun onAttach(context: android.content.Context) {
+        super.onAttach(context)
+        main = context as MainActivity
+    }
     private val app get() = main.app
     /** The site being browsed; fixed for this page's lifetime. */
     private val provider by lazy { app.providers[app.prefs.provider] }

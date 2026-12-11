@@ -28,7 +28,13 @@ class PasscodeFragment : Fragment(), KeyHandler {
 
     private enum class Step { VERIFY, ENTER_NEW, CONFIRM_NEW }
 
-    private val main get() = requireActivity() as MainActivity
+    /** Kept after detaching, so a handler that closes this screen can still navigate. */
+    private lateinit var main: MainActivity
+
+    override fun onAttach(context: android.content.Context) {
+        super.onAttach(context)
+        main = context as MainActivity
+    }
     private val prefs get() = main.app.prefs
     val mode: Mode by lazy { Mode.valueOf(requireArguments().getString(ARG_MODE)!!) }
 

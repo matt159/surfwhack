@@ -26,7 +26,13 @@ import java.util.concurrent.CountDownLatch
  */
 class BackupFragment : Fragment(), KeyHandler {
 
-    private val main get() = requireActivity() as MainActivity
+    /** Kept after detaching, so a handler that closes this screen can still navigate. */
+    private lateinit var main: MainActivity
+
+    override fun onAttach(context: android.content.Context) {
+        super.onAttach(context)
+        main = context as MainActivity
+    }
     private val app get() = main.app
     private var server: BackupServer? = null
     private val mainHandler = Handler(Looper.getMainLooper())

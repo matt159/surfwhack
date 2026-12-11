@@ -64,3 +64,23 @@ class MenuNavigationTest {
         assertFalse(a.isFinishing)
     }
 }
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [28])
+class SourcePinTest {
+    private fun idle() = shadowOf(Looper.getMainLooper()).idle()
+
+    @Test
+    fun pinSwitchesToFourChan() {
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        idle()
+        a.switchProvider(com.surfwhack.tv.data.ProviderId.FOURCHAN); idle()
+        assertTrue("PIN pad not shown", a.supportFragmentManager.findFragmentById(R.id.lock) is PasscodeFragment)
+        for (c in listOf(KeyEvent.KEYCODE_4, KeyEvent.KEYCODE_2, KeyEvent.KEYCODE_8, KeyEvent.KEYCODE_8)) {
+            a.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, c)); a.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, c)); idle()
+        }
+        assertTrue(a.supportFragmentManager.findFragmentById(R.id.lock) == null)
+        assertTrue(a.app.prefs.provider == com.surfwhack.tv.data.ProviderId.FOURCHAN)
+        assertFalse(a.isFinishing)
+    }
+}

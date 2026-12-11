@@ -20,7 +20,13 @@ import com.surfwhack.tv.data.SortMode
 /** Slide-in side menu: navigation plus the quick toggles. */
 class MenuFragment : Fragment(), KeyHandler {
 
-    private val main get() = requireActivity() as MainActivity
+    /** Kept after detaching: some rows close the menu and then keep navigating. */
+    private lateinit var main: MainActivity
+
+    override fun onAttach(context: android.content.Context) {
+        super.onAttach(context)
+        main = context as MainActivity
+    }
     private val prefs get() = main.app.prefs
     private lateinit var container: LinearLayout
     private val rows = mutableListOf<Pair<TextView, () -> String>>()
