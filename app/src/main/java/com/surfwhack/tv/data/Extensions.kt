@@ -349,7 +349,7 @@ class ExtensionProvider(
                 withContext(Dispatchers.Default) {
                     doc.select(req.items).forEach { el -> map { f -> req.fields[f]?.let { eval(it) { e -> HtmlFields.text(el, e) } } }?.let(out::add) }
                 }
-                if (paging is ExtensionSpec.Paging.NextUrl) next = html.nextPageUrl(doc, paging.next)
+                if (paging is ExtensionSpec.Paging.NextUrl) next = html!!.nextPageUrl(doc, paging.next)
             }
         }
         if (paging is ExtensionSpec.Paging.Pages) {
